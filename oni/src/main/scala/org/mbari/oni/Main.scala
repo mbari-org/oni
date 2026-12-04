@@ -23,6 +23,7 @@ import org.mbari.oni.config.AppConfig
 import org.mbari.oni.etc.jdk.Loggers
 import org.mbari.oni.etc.jdk.Loggers.given
 import org.mbari.oni.etc.nats.{NatsPublisher, NatsSubscriber}
+import org.mbari.oni.etc.sse.{SseBroadcaster, SseRoutes}
 import sttp.tapir.server.vertx.VertxFutureServerInterpreter.VertxFutureToScalaFuture
 import sttp.tapir.server.vertx.{VertxFutureServerInterpreter, VertxFutureServerOptions}
 
@@ -94,6 +95,17 @@ object Main:
                 )
                 ctx.next()
             )
+
+        // Push concept changes to clients connected to the SSE endpoint (if enabled)
+        val sseBroadcaster = AppConfig.DefaultSseConfig.filter(_.enable).map: config =>
+            val broadcaster = SseBroadcaster(Endpoints.entityMangerFactory)
+            val path        = s"/${AppConfig.DefaultHttpConfig.contextPath}/${config.path}"
+            SseRoutes.register(router, broadcaster, path)
+            vertx.setPeriodic(config.heartbeat.toMillis, _ => broadcaster.heartbeat())
+            log.atInfo.log(s"Adding route:      GET $path (server-sent events)")
+            broadcaster
+        sys.addShutdownHook:
+            sseBroadcaster.foreach(_.close())
 
         val interpreter = VertxFutureServerInterpreter(serverOptions)
 

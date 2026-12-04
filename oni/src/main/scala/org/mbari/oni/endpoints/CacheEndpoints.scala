@@ -46,9 +46,10 @@ class CacheEndpoints(entityManagerFactory: EntityManagerFactory)(using
         .out(jsonBody[Unit])
         .name("clearCache")
         .description(
-            "Clear the in-memory knowledgebase cache so the next request reloads from the database. Use this after " +
-                "changing the database directly (e.g. a manual SQL fix). When NATS messaging is enabled, every Oni " +
-                "instance clears its cache. Requires an administrator login; API key tokens are not accepted"
+            "Clear the in-memory knowledgebase cache so the next request reloads from the database. Connected SSE " +
+                "clients are told to reload. Use this after changing the database directly (e.g. a manual SQL fix). " +
+                "When NATS messaging is enabled, every Oni instance does the same. Requires an administrator login; " +
+                "API key tokens are not accepted"
         )
         .tag(tag)
 

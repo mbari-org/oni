@@ -28,6 +28,18 @@ object Dependencies:
     lazy val logback                 = "ch.qos.logback"                 % "logback-classic"            % "1.6.8"
     lazy val mssqlserver             = "com.microsoft.sqlserver"        % "mssql-jdbc"                 % "13.6.2.jre11"
     lazy val munit                   = "org.scalameta"                 %% "munit"                      % "1.3.6"
+    val nettyVersion                 = "4.2.19.Final"
+    lazy val nettyDnsMacOsResolver   = {
+        if (!sys.props.getOrElse("os.name", "").toLowerCase.contains("mac")) None
+        else {
+            val classifier = sys.props.getOrElse("os.arch", "").toLowerCase match {
+                case "aarch64" | "arm64" => "osx-aarch_64"
+                case "x86_64" | "amd64" => "osx-x86_64"
+                case arch => sys.error(s"Unsupported macOS architecture for Netty DNS resolver: $arch")
+            }
+            Some(("io.netty" % "netty-resolver-dns-native-macos" % nettyVersion).classifier(classifier))
+        }
+    }
     lazy val oracle                  = "com.oracle.ojdbc"               % "ojdbc8"                     % "19.3.0.0"
     lazy val postgresql              = "org.postgresql"                 % "postgresql"                 % "42.7.14"
     val slf4jVersion                 = "2.0.20"
