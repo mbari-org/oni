@@ -24,8 +24,8 @@ import org.mbari.oni.etc.jdk.Logging;
 import org.mbari.oni.jpa.entities.*;
 
 /**
- * Finds the concept that owns a changed entity, from the entity itself, when the change commits. It works for deletes
- * too, when the row is already gone, and it never queries the database: an owner reached through a lazy proxy is read
+ * Finds the concept that owns a changed entity, from the entity itself. For deletes, {@link CommitNotifier} calls it
+ * when the entity is removed, before the delete runs and before {@link KeyNullifier} clears the ids, and it never queries the database: an owner reached through a lazy proxy is read
  * from the proxy's identifier, and if reaching it would need a query, the owner is unknown (null).
  */
 public final class ConceptOwner {
@@ -60,10 +60,11 @@ public final class ConceptOwner {
     /**
      * The owner of a deleted entity. Code that deletes a record usually detaches it from its owner first (e.g.
      * {@code ConceptMetadataEntity.removeMedia} sets the media's conceptMetadata to null), so the entity may no longer
-     * point at it. Hibernate's deleted state is the entity as it was loaded, which still does.
+     * point at it. Hibernate's loaded (or deleted) state is the entity as it was loaded, which still does.
      *
      * @param persister    the deleted entity's persister
-     * @param deletedState the state Hibernate deleted, from {@code PostDeleteEvent.getDeletedState()}
+     * @param deletedState the entity's state as loaded: {@code EntityEntry.getLoadedState()} or
+     *                     {@code PostDeleteEvent.getDeletedState()}
      */
     public static Long idOfDeleted(Object entity, EntityPersister persister, Object[] deletedState) {
         Long id = idOf(entity);

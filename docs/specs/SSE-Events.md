@@ -93,7 +93,7 @@ data: {"action":"UPDATED","dataType":"LINK_REALIZATION"}
 
 ## Concept identification
 
-The owning concept is read from the changed entity when the change commits (`ConceptOwner`, called by `CommitNotifier`). Nothing is read from the database, and deletes have it too: the row is gone afterwards, but the entity, or the state Hibernate deleted, still names its owner.
+The owning concept is read from the changed entity (`ConceptOwner`, called by `CommitNotifier`). Nothing is read from the database. For creates and updates it is read when the change commits. For deletes it is read earlier, when the entity is removed (Hibernate's `DELETE` event, which also fires for cascades and orphan removal), and kept until the delete commits. By commit time `KeyNullifier` has set the ids of all deleted entities to null, so when a whole branch is deleted the owning concept no longer has an id. If the entity was detached from its owner before removal, its loaded state still names the owner.
 
 - `CONCEPT`: the concept itself.
 - `CONCEPT_METADATA`, `CONCEPT_NAME`, `MEDIA`, `LINK_REALIZATION`, `LINK_TEMPLATE`, `HISTORY`: the concept the record belongs to.

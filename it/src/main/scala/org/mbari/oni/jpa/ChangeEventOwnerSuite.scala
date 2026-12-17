@@ -214,6 +214,34 @@ trait ChangeEventOwnerSuite extends DatabaseFunSuite with DataInitializer:
         assertEquals(ownerOf(events, Action.DELETED, DataType.HISTORY, historyId), rootId(root))
     }
 
+    test("deleting a branch: every concept and cascaded record carries its own concept, though the owner is gone too") {
+        // Depth 3 with breadth 2: the root's child has children of its own, and every node has names, metadata,
+        // media, history, link realizations and link templates
+        val root = init(3, 2)
+
+        // Every record in the branch, with the concept that owns it, read before the delete
+        val (branchName, expected) = run(em =>
+            val branch = em.find(classOf[ConceptEntity], root.getId).getChildConcepts.asScala.head
+            def records(c: ConceptEntity): Seq[((DataType, Any), Long)] =
+                val owner    = c.getId.longValue()
+                val metadata = c.getConceptMetadata
+                Seq((DataType.CONCEPT, c.getId), (DataType.CONCEPT_METADATA, metadata.getId)).map(_ -> owner) ++
+                    c.getConceptNames.asScala.map(n => (DataType.CONCEPT_NAME, n.getId) -> owner) ++
+                    metadata.getMedias.asScala.map(m => (DataType.MEDIA, m.getId) -> owner) ++
+                    metadata.getHistories.asScala.map(h => (DataType.HISTORY, h.getId) -> owner) ++
+                    metadata.getLinkRealizations.asScala.map(l => (DataType.LINK_REALIZATION, l.getId) -> owner) ++
+                    metadata.getLinkTemplates.asScala.map(l => (DataType.LINK_TEMPLATE, l.getId) -> owner) ++
+                    c.getChildConcepts.asScala.flatMap(records)
+            (branch.getPrimaryConceptName.getName, records(branch).toMap)
+        )
+        assert(expected.keys.count(_._1 == DataType.CONCEPT) > 1, "The branch should have more than one concept")
+
+        val (_, events) = capture(conceptService.deleteByName(branchName).fold(e => throw e, identity))
+
+        for ((dataType, id), owner) <- expected do
+            assertEquals(ownerOf(events, Action.DELETED, dataType, id), Some(owner), s"Owner of deleted $dataType $id")
+    }
+
     // --- no owner
 
     test("explicit events with no record, such as bulk updates, have no concept") {
