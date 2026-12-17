@@ -135,7 +135,7 @@ When `enable` is false, the route is not registered and the endpoint returns 404
 
 ## Shared code
 
-Both services use the same SSE classes in `etc/sse`, copied between the repos: `SSE` (the Vert.x handler: headers, `retry` and `sync`, the per-connection queue, dropping slow clients), `SseBroadcaster` (the bounded queue, batching, fan-out and heartbeat) and `SseConfig`. `SseObservable` is shared too, except its `apply`, which turns the service's own messages into frames. A change to any of them is made in both repos.
+Both services use the same SSE classes in `etc/sse`, copied between the repos: `SSE` (the Vert.x handler: headers, `retry` and `sync`, the per-connection queue, dropping slow clients), `SseBroadcaster` (the bounded queue, batching, fan-out and heartbeat) and `SseConfig`. `SseObservable` is shared too, except its `apply`, which turns the service's own messages into frames. `JwtAuthHandler` (`etc/jwt`), which guards the route, is copied the same way. A change to any of them is made in both repos.
 
 ## Implementation checklist
 
@@ -155,6 +155,9 @@ In progress on local branch `sse-shared-spec` (PR #35 plus these changes).
 - [x] One heartbeat per instance. The PR already does this: one Vert.x timer calls `broadcaster.heartbeat()`, which writes to every client. Keep it when changing the writes to `runOnContext`.
 - [x] Use the shared `Nats` class: one connection, origin header instead of a `source` field, and other instances' changes on their own stream (`EventBus.RemoteRxSubject`). Replaces `NatsPublisher`, `NatsSubscriber`, `NatsBridge` and `NatsClient`.
 - [x] Move the `netty-resolver-dns-native-macos` test dependency to its own PR, and don't let it `sys.error` on an unknown Mac architecture. (Branch `build/netty-dns-macos`.)
+- [x] Read a deleted record's owning `conceptId` when it is removed (Hibernate's `DELETE` event, which also fires for cascades and orphan removal), not when the delete commits. By then `KeyNullifier`'s `@PostRemove` has set every deleted entity's id to null, so deleting a branch lost the `conceptId` of the concepts and of every cascaded record. A pre-delete listener is not early enough: the metadata (a to-one cascade) is deleted after its concept. Tested by deleting a multi-level branch.
+- [x] Send `action` and `dataType` in UpperCamelCase (`Created`, `ConceptName`), like annosaurus, on SSE and NATS. NATS messages are read in either spelling, so older instances keep working during a rolling deploy.
+- [x] Require a JWT on `/events` with annosaurus's `JwtAuthHandler`, copied (see Endpoint). Any token Oni's JWT service accepts, from the API key or a user login. URIs logged by `Main` (the request log and the 500 handler) are redacted.
 
 ### annosaurus
 
