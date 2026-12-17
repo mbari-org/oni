@@ -118,7 +118,7 @@ lazy val oni = project
             tapirSwagger,
             tapirVertex,
             typesafeConfig
-        ),
+        ) ++ nettyDnsMacOsResolver.map(_ % Test),
         scalacOptions ++= Seq(
             "-groups",
             "-project-footer",
