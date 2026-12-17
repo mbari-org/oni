@@ -46,11 +46,29 @@ class SseObservableSuite extends munit.FunSuite:
     test("ServerSentEvent wraps and unwraps a string"):
         assertEquals(ServerSentEvent("event: x\ndata: y\n\n").value, "event: x\ndata: y\n\n")
 
+    test("dataType is sent in UpperCamelCase, like annosaurus's"):
+        val expected = Map(
+            DataType.CONCEPT          -> "Concept",
+            DataType.CONCEPT_METADATA -> "ConceptMetadata",
+            DataType.CONCEPT_NAME     -> "ConceptName",
+            DataType.HISTORY          -> "History",
+            DataType.LINK_REALIZATION -> "LinkRealization",
+            DataType.LINK_TEMPLATE    -> "LinkTemplate",
+            DataType.MEDIA            -> "Media",
+            DataType.PREFERENCE_NODE  -> "PreferenceNode",
+            DataType.REFERENCE        -> "Reference",
+            DataType.USER_ACCOUNT     -> "UserAccount"
+        )
+        assertEquals(DataType.values().map(t => t -> t.camelCaseName).toMap, expected)
+
+    test("action is sent in UpperCamelCase, like annosaurus's"):
+        assertEquals(Action.values().map(_.camelCaseName).toList, List("Created", "Updated", "Deleted"))
+
     test("formats a change to one record as a named event with an SseMessage as data"):
         val e = ChangeEvent(Action.CREATED, DataType.CONCEPT_NAME, 7L, 42L)
         assertEquals(
             eventsFor(e),
-            List("event: created\ndata: {\"action\":\"CREATED\",\"dataType\":\"CONCEPT_NAME\",\"conceptId\":42,\"recordId\":\"7\"}\n\n")
+            List("event: created\ndata: {\"action\":\"Created\",\"dataType\":\"ConceptName\",\"conceptId\":42,\"recordId\":\"7\"}\n\n")
         )
 
     test("uses the lower-cased action as the event name"):
@@ -75,11 +93,11 @@ class SseObservableSuite extends munit.FunSuite:
 
     test("data is a single line of JSON that decodes back to the message"):
         val e = ChangeEvent(Action.DELETED, DataType.LINK_REALIZATION, 99L, 5L)
-        assertEquals(dataOf(eventsFor(e).head).reify[SseMessage], Right(SseMessage("DELETED", "LINK_REALIZATION", Some(5L), Some("99"))))
+        assertEquals(dataOf(eventsFor(e).head).reify[SseMessage], Right(SseMessage("Deleted", "LinkRealization", Some(5L), Some("99"))))
 
     test("leaves conceptId out when the owner isn't known (a REFERENCE)"):
         val e = ChangeEvent(Action.UPDATED, DataType.REFERENCE, 3L)
-        assertEquals(eventsFor(e), List("event: updated\ndata: {\"action\":\"UPDATED\",\"dataType\":\"REFERENCE\",\"recordId\":\"3\"}\n\n"))
+        assertEquals(eventsFor(e), List("event: updated\ndata: {\"action\":\"Updated\",\"dataType\":\"Reference\",\"recordId\":\"3\"}\n\n"))
 
     test("a concept change with no id (cache clear, NATS reconnect) becomes reload with empty data"):
         assertEquals(eventsFor(ChangeEvent(Action.UPDATED, DataType.CONCEPT, null)), List(Reload))
@@ -88,7 +106,7 @@ class SseObservableSuite extends munit.FunSuite:
 
     test("a bulk change to another type becomes a reload scoped by action and dataType"):
         val e = ChangeEvent(Action.UPDATED, DataType.LINK_REALIZATION, null)
-        assertEquals(eventsFor(e), List("event: reload\ndata: {\"action\":\"UPDATED\",\"dataType\":\"LINK_REALIZATION\"}\n\n"))
+        assertEquals(eventsFor(e), List("event: reload\ndata: {\"action\":\"Updated\",\"dataType\":\"LinkRealization\"}\n\n"))
 
     test("ignores values that are not ChangeEvents"):
         val e = ChangeEvent(Action.CREATED, DataType.CONCEPT, 1L, 1L)
@@ -109,9 +127,9 @@ class SseObservableSuite extends munit.FunSuite:
     test("SseMessage takes the owning concept and record id from the change"):
         assertEquals(
             SseMessage.from(ChangeEvent(Action.DELETED, DataType.MEDIA, 12L, 34L)),
-            SseMessage("DELETED", "MEDIA", Some(34L), Some("12"))
+            SseMessage("Deleted", "Media", Some(34L), Some("12"))
         )
         assertEquals(
             SseMessage.from(ChangeEvent(Action.UPDATED, DataType.LINK_TEMPLATE, null)),
-            SseMessage("UPDATED", "LINK_TEMPLATE", None, None)
+            SseMessage("Updated", "LinkTemplate", None, None)
         )

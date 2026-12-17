@@ -47,17 +47,17 @@ One record changed. The event is named after the action, in lower case.
 
 ```
 event: updated
-data: {"action":"UPDATED","dataType":"MEDIA","conceptId":42,"recordId":"17"}
+data: {"action":"Updated","dataType":"Media","conceptId":42,"recordId":"17"}
 ```
 
-- `action`: `CREATED`, `UPDATED`, or `DELETED`, the same as the event name.
-- `dataType`: `CONCEPT`, `CONCEPT_METADATA`, `CONCEPT_NAME`, `MEDIA`, `LINK_REALIZATION`, `LINK_TEMPLATE`, `REFERENCE`, or `HISTORY`. User accounts and preferences are never sent.
+- `action`: `Created`, `Updated`, or `Deleted` (UpperCamelCase, like annosaurus), the same as the event name.
+- `dataType`: `Concept`, `ConceptMetadata`, `ConceptName`, `Media`, `LinkRealization`, `LinkTemplate`, `Reference`, or `History`. User accounts and preferences are never sent.
 - `conceptId` (optional): the concept that owns the changed record. See Concept identification.
 - `recordId`: the primary key of the changed record.
 
 Optional fields are omitted when they have no value. Clients should ignore unknown fields and unknown `dataType` values.
 
-An event without `conceptId` (only `REFERENCE`, which many concepts share) means refresh whatever of that `dataType` the client shows. It never means refresh everything; that is what `reload` is for.
+An event without `conceptId` (only `Reference`, which many concepts share) means refresh whatever of that `dataType` the client shows. It never means refresh everything; that is what `reload` is for.
 
 ### reload
 
@@ -74,7 +74,7 @@ A bulk change to one type (`toconcept/rename` on link realizations or link templ
 
 ```
 event: reload
-data: {"action":"UPDATED","dataType":"LINK_REALIZATION"}
+data: {"action":"Updated","dataType":"LinkRealization"}
 ```
 
 ### Heartbeat
@@ -88,21 +88,21 @@ data: {"action":"UPDATED","dataType":"LINK_REALIZATION"}
 - **Cache clear.** `POST /v1/cache/clear` (administrator login) publishes a concept change with no id, sent as `reload {}`.
 - **Other ONI instances**, when NATS messaging is enabled (`messaging.nats.enable`, off by default). Each instance forwards its own concept-data changes to NATS. Other instances publish them on a separate remote stream (`EventBus.RemoteRxSubject`), which reaches SSE clients the same way. Only this instance's own stream is forwarded to NATS, so a remote change is never sent back out. Every NATS (re)connect, including the first after startup, publishes a `reload {}`, because changes made while disconnected may have been missed. Messages published while an instance is disconnected from NATS are lost.
 - **Not produced:** direct database edits (SQL tools, migrations). After one, an administrator calls `POST /v1/cache/clear`.
-- **One logical change can produce several events.** Adding media, for example, emits a `MEDIA` event and a `HISTORY` event.
-- **Pending requests.** A delete requested by a non-administrator is recorded as a `HISTORY` event, and the data changes when an administrator approves it. Edits by maintainers are applied and also recorded as `HISTORY`.
+- **One logical change can produce several events.** Adding media, for example, emits a `Media` event and a `History` event.
+- **Pending requests.** A delete requested by a non-administrator is recorded as a `History` event, and the data changes when an administrator approves it. Edits by maintainers are applied and also recorded as `History`.
 
 ## Concept identification
 
 The owning concept is read from the changed entity (`ConceptOwner`, called by `CommitNotifier`). Nothing is read from the database. For creates and updates it is read when the change commits. For deletes it is read earlier, when the entity is removed (Hibernate's `DELETE` event, which also fires for cascades and orphan removal), and kept until the delete commits. By commit time `KeyNullifier` has set the ids of all deleted entities to null, so when a whole branch is deleted the owning concept no longer has an id. If the entity was detached from its owner before removal, its loaded state still names the owner.
 
-- `CONCEPT`: the concept itself.
-- `CONCEPT_METADATA`, `CONCEPT_NAME`, `MEDIA`, `LINK_REALIZATION`, `LINK_TEMPLATE`, `HISTORY`: the concept the record belongs to.
+- `Concept`: the concept itself.
+- `ConceptMetadata`, `ConceptName`, `Media`, `LinkRealization`, `LinkTemplate`, `History`: the concept the record belongs to.
 
 The id travels on `ChangeEvent.conceptId`, and in the NATS message, so changes from other instances have it too.
 
 A `created`, `updated` or `deleted` event has no `conceptId` when:
 
-- the type is `REFERENCE`, because a reference is shared by many concepts;
+- the type is `Reference`, because a reference is shared by many concepts;
 - the owner can't be read without a query (an unloaded `ConceptMetadata` proxy). This hasn't been seen in practice.
 
 A change with no record id at all is sent as `reload` (see above).

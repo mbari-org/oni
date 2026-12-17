@@ -98,13 +98,13 @@ class NatsSuite extends munit.FunSuite:
     test("publishes this instance's changes as JSON, tagged with its origin header") {
         source.onNext(ChangeEvent(Action.UPDATED, DataType.CONCEPT, java.lang.Long.valueOf(99)))
         val msg = pollPublished().getOrElse(fail("Nothing was published"))
-        assertEquals(json(msg), """{"action":"UPDATED","dataType":"CONCEPT","id":"99"}""")
+        assertEquals(json(msg), """{"action":"Updated","dataType":"Concept","id":"99"}""")
         assertEquals(msg.getHeaders.getFirst(NatsObservable.originHeader), nats.instanceId)
     }
 
     test("publishes a change with no id") {
         source.onNext(ChangeEvent(Action.UPDATED, DataType.LINK_TEMPLATE, null))
-        assertEquals(pollPublished().map(json), Some("""{"action":"UPDATED","dataType":"LINK_TEMPLATE"}"""))
+        assertEquals(pollPublished().map(json), Some("""{"action":"Updated","dataType":"LinkTemplate"}"""))
     }
 
     test("does not publish user account or preference changes") {
@@ -128,7 +128,7 @@ class NatsSuite extends munit.FunSuite:
     // --- receiving
 
     test("reports changes published by other instances as remote") {
-        publishAsOtherInstance("""{"action":"DELETED","dataType":"CONCEPT_NAME","id":"12"}""")
+        publishAsOtherInstance("""{"action":"Deleted","dataType":"ConceptName","id":"12"}""")
         assertEquals(pollRemote(), Some(ChangeEvent(Action.DELETED, DataType.CONCEPT_NAME, "12")))
     }
 
@@ -138,7 +138,7 @@ class NatsSuite extends munit.FunSuite:
     }
 
     test("ignores a message carrying this instance's origin") {
-        publishAsOtherInstance("""{"action":"UPDATED","dataType":"CONCEPT","id":"1"}""", origin = Some(nats.instanceId))
+        publishAsOtherInstance("""{"action":"Updated","dataType":"Concept","id":"1"}""", origin = Some(nats.instanceId))
         assertEquals(pollRemote(1000), None)
     }
 
@@ -149,12 +149,12 @@ class NatsSuite extends munit.FunSuite:
 
     test("an unparseable message is ignored and the subscription keeps working") {
         publishAsOtherInstance("this is not json")
-        publishAsOtherInstance("""{"action":"CREATED","dataType":"MEDIA","id":"8"}""")
+        publishAsOtherInstance("""{"action":"Created","dataType":"Media","id":"8"}""")
         assertEquals(pollRemote(), Some(ChangeEvent(Action.CREATED, DataType.MEDIA, "8")))
     }
 
     test("remote changes are not echoed back to NATS") {
-        publishAsOtherInstance("""{"action":"UPDATED","dataType":"CONCEPT","id":"3"}""")
+        publishAsOtherInstance("""{"action":"Updated","dataType":"Concept","id":"3"}""")
         assert(pollRemote().isDefined)
         Thread.sleep(1500) // generous time for a (wrong) echo to arrive
         assertEquals(received.size(), 1, "Only the original message should be on the topic")
@@ -174,7 +174,7 @@ class NatsSuite extends munit.FunSuite:
     test("emits a reload after jnats reconnects and resubscribes, and keeps receiving") {
         nats.forceReconnect()
         assertEquals(pollRemote(10000), Some(NatsObservable.reloadAll))
-        publishAsOtherInstance("""{"action":"UPDATED","dataType":"MEDIA","id":"77"}""")
+        publishAsOtherInstance("""{"action":"Updated","dataType":"Media","id":"77"}""")
         assertEquals(pollRemote(), Some(ChangeEvent(Action.UPDATED, DataType.MEDIA, "77")))
     }
 
@@ -182,7 +182,7 @@ class NatsSuite extends munit.FunSuite:
         nats.forceReconnect()
         assertEquals(pollRemote(10000), Some(NatsObservable.reloadAll))
         source.onNext(ChangeEvent(Action.DELETED, DataType.CONCEPT, java.lang.Long.valueOf(55)))
-        assertEquals(pollPublished().map(json), Some("""{"action":"DELETED","dataType":"CONCEPT","id":"55"}"""))
+        assertEquals(pollPublished().map(json), Some("""{"action":"Deleted","dataType":"Concept","id":"55"}"""))
     }
 
     // --- lifecycle

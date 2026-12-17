@@ -53,13 +53,13 @@ data: {"action":"...","dataType":"...", ...id fields}
 
 | Field | Required | Notes |
 |---|---|---|
-| `action` | yes | The same action as the event name, in the service's own casing: annosaurus sends `Created`, oni sends `CREATED`. Clients should key on the event name |
+| `action` | yes | The same action as the event name, in UpperCamelCase: `Created`, `Updated` or `Deleted`, in both services. Clients should key on the event name |
 | `dataType` | yes | Service-specific (see below). Clients ignore types they don't know |
 | id fields | yes | **annosaurus:** `uuid` (the `CrudMessage` shape, shared with NATS). **oni:** `recordId`, plus `conceptId` (see below) |
 
 - **annosaurus `dataType`:** `Association`, `AncillaryData`, `ImagedMoment`, `ImageReference`, `Observation`, `VideoReferenceInfo`.
-- **oni `dataType`:** `CONCEPT`, `CONCEPT_METADATA`, `CONCEPT_NAME`, `MEDIA`, `LINK_REALIZATION`, `LINK_TEMPLATE`, `REFERENCE`, `HISTORY`. User accounts and preferences are never sent.
-- **oni `conceptId`:** the owning concept. It is required whenever the owner is known, including for deletes (see the oni checklist). It is absent only for `REFERENCE`, which many concepts share. An event without `conceptId` means "refresh whatever of this `dataType` you show". It never means "refresh everything"; that is what `reload` is for.
+- **oni `dataType`:** `Concept`, `ConceptMetadata`, `ConceptName`, `Media`, `LinkRealization`, `LinkTemplate`, `Reference`, `History`, in UpperCamelCase like annosaurus's. User accounts and preferences are never sent.
+- **oni `conceptId`:** the owning concept. It is required whenever the owner is known, including for deletes (see the oni checklist). It is absent only for `Reference`, which many concepts share. An event without `conceptId` means "refresh whatever of this `dataType` you show". It never means "refresh everything"; that is what `reload` is for.
 - **oni `conceptName`:** dropped. It can be stale, and clients should key on `conceptId`.
 
 ### `reload`
@@ -72,7 +72,7 @@ data: {}
 ```
 
 - **annosaurus:** the `BulkCrudMessage` JSON (`action`, `dataType`, `count`, and optionally `videoReferenceUuid`, `oldConcept`, `newConcept`, `uuids`).
-- **oni:** `{}`, or for a bulk rename of one type (`toconcept/rename`), `action` and `dataType` (e.g. `{"action":"UPDATED","dataType":"LINK_REALIZATION"}`).
+- **oni:** `{}`, or for a bulk rename of one type (`toconcept/rename`), `action` and `dataType` (e.g. `{"action":"Updated","dataType":"LinkRealization"}`).
 
 The server sends `reload` with `{}` in these cases:
 

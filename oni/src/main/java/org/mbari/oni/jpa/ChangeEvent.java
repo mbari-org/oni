@@ -51,7 +51,32 @@ public record ChangeEvent(Action action, DataType dataType, Object id, Long conc
     public enum Action {
         CREATED,
         UPDATED,
-        DELETED
+        DELETED;
+
+        /** The name sent to SSE clients and over NATS, like annosaurus's: e.g. {@code CREATED} is {@code Created}. */
+        public String camelCaseName() {
+            return camelCase(name());
+        }
+
+        /**
+         * The action with this name, in UpperCamelCase ({@link #camelCaseName()}) or as the constant's name, which
+         * older Oni instances send over NATS.
+         */
+        public static Optional<Action> fromName(String name) {
+            for (var action : values()) {
+                if (action.camelCaseName().equals(name) || action.name().equals(name)) return Optional.of(action);
+            }
+            return Optional.empty();
+        }
+    }
+
+    /** An enum constant's name in UpperCamelCase, e.g. {@code CONCEPT_NAME} is {@code ConceptName}. */
+    private static String camelCase(String constantName) {
+        var sb = new StringBuilder();
+        for (var word : constantName.split("_")) {
+            sb.append(word.charAt(0)).append(word.substring(1).toLowerCase());
+        }
+        return sb.toString();
     }
 
     public enum DataType {
@@ -65,6 +90,25 @@ public record ChangeEvent(Action action, DataType dataType, Object id, Long conc
         PREFERENCE_NODE,
         REFERENCE,
         USER_ACCOUNT;
+
+        /**
+         * The name sent to SSE clients and over NATS, in UpperCamelCase to match annosaurus's {@code dataType}
+         * values: e.g. {@code CONCEPT_NAME} is {@code ConceptName}.
+         */
+        public String camelCaseName() {
+            return camelCase(name());
+        }
+
+        /**
+         * The type with this name, in UpperCamelCase ({@link #camelCaseName()}) or as the constant's name, which older
+         * Oni instances send over NATS.
+         */
+        public static Optional<DataType> fromName(String name) {
+            for (var type : values()) {
+                if (type.camelCaseName().equals(name) || type.name().equals(name)) return Optional.of(type);
+            }
+            return Optional.empty();
+        }
 
         public static Optional<DataType> of(Class<?> entityClass) {
             if (ConceptEntity.class.isAssignableFrom(entityClass)) return Optional.of(CONCEPT);

@@ -19,7 +19,6 @@ package org.mbari.oni.etc.nats
 import org.mbari.oni.jpa.ChangeEvent
 import org.mbari.oni.jpa.ChangeEvent.{Action, DataType}
 
-import scala.util.Try
 
 /**
  * A minimal message describing a committed change. It is used to tell other services that something changed so they can
@@ -27,9 +26,10 @@ import scala.util.Try
  * current state. The instance that sent it is in the `Oni-Origin` header, not in the message.
  *
  * @param action
- *   1 of CREATED, UPDATED, or DELETED
+ *   1 of Created, Updated, or Deleted. Older Oni instances send CREATED, UPDATED or DELETED, which is still accepted.
  * @param dataType
- *   The kind of record that changed, e.g. CONCEPT, CONCEPT_NAME, LINK_REALIZATION
+ *   The kind of record that changed, in UpperCamelCase, e.g. Concept, ConceptName, LinkRealization. Older Oni
+ *   instances send the constant's name instead (e.g. CONCEPT_NAME), which is still accepted.
  * @param id
  *   The primary key of the changed record. None if many records changed (e.g. a bulk rename of link targets).
  * @param conceptId
@@ -48,8 +48,8 @@ case class NatsMessage(
      */
     def toChangeEvent: ChangeEvent =
         ChangeEvent(
-            Try(Action.valueOf(action)).getOrElse(Action.UPDATED),
-            Try(DataType.valueOf(dataType)).getOrElse(DataType.CONCEPT),
+            Action.fromName(action).orElse(Action.UPDATED),
+            DataType.fromName(dataType).orElse(DataType.CONCEPT),
             id.orNull,
             conceptId.map(java.lang.Long.valueOf).orNull
         )
@@ -58,8 +58,8 @@ object NatsMessage:
 
     def from(event: ChangeEvent): NatsMessage =
         NatsMessage(
-            event.action().toString,
-            event.dataType().toString,
+            event.action().camelCaseName,
+            event.dataType().camelCaseName,
             Option(event.id()).map(_.toString),
             Option(event.conceptId()).map(_.longValue())
         )

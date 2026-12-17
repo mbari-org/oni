@@ -52,13 +52,13 @@ class NatsObservableSuite extends munit.FunSuite:
 
     test("encodes a change as action, dataType and id, with no origin in the JSON") {
         val json = NatsObservable.encode(ChangeEvent(Action.CREATED, DataType.CONCEPT, java.lang.Long.valueOf(42)))
-        assertEquals(json, """{"action":"CREATED","dataType":"CONCEPT","id":"42"}""")
+        assertEquals(json, """{"action":"Created","dataType":"Concept","id":"42"}""")
     }
 
     test("a missing id is omitted from the JSON") {
         assertEquals(
             NatsObservable.encode(ChangeEvent(Action.UPDATED, DataType.MEDIA, null)),
-            """{"action":"UPDATED","dataType":"MEDIA"}"""
+            """{"action":"Updated","dataType":"Media"}"""
         )
     }
 
@@ -81,6 +81,31 @@ class NatsObservableSuite extends munit.FunSuite:
         )
     }
 
+    test("a data type spelled as the constant's name, as an older oni sends, still decodes") {
+        for t <- DataType.values() do
+            assertEquals(
+                NatsObservable.decode(s"""{"action":"Updated","dataType":"${t.name}","id":"1"}""").map(_.dataType()),
+                Some(t)
+            )
+    }
+
+    test("every data type decodes from its UpperCamelCase name") {
+        for t <- DataType.values() do
+            assertEquals(
+                NatsObservable.decode(s"""{"action":"Updated","dataType":"${t.camelCaseName}","id":"1"}""").map(_.dataType()),
+                Some(t)
+            )
+    }
+
+    test("an action spelled either way decodes: UpperCamelCase, or the constant's name as an older oni sends") {
+        for a <- Action.values(); name <- Seq(a.camelCaseName, a.name) do
+            assertEquals(
+                NatsObservable.decode(s"""{"action":"$name","dataType":"Media","id":"1"}""").map(_.action()),
+                Some(a),
+                name
+            )
+    }
+
     test("anything else is not a message") {
         assertEquals(NatsObservable.decode("this is not json"), None)
         assertEquals(NatsObservable.decode("""{"uuid":"abc"}"""), None)
@@ -93,7 +118,7 @@ class NatsObservableSuite extends munit.FunSuite:
     test("carries the owning concept, so other instances' events have it too") {
         val event = ChangeEvent(Action.DELETED, DataType.MEDIA, java.lang.Long.valueOf(7), java.lang.Long.valueOf(42))
         val json  = NatsObservable.encode(event)
-        assertEquals(json, """{"action":"DELETED","dataType":"MEDIA","id":"7","conceptId":42}""")
+        assertEquals(json, """{"action":"Deleted","dataType":"Media","id":"7","conceptId":42}""")
         assertEquals(
             NatsObservable.decode(json),
             Some(ChangeEvent(Action.DELETED, DataType.MEDIA, "7", java.lang.Long.valueOf(42)))
@@ -101,5 +126,5 @@ class NatsObservableSuite extends munit.FunSuite:
     }
 
     test("a message without a conceptId, as an older oni sends, has no owning concept") {
-        assertEquals(NatsObservable.decode("""{"action":"UPDATED","dataType":"MEDIA","id":"3"}""").map(_.conceptId()), Some(null))
+        assertEquals(NatsObservable.decode("""{"action":"Updated","dataType":"Media","id":"3"}""").map(_.conceptId()), Some(null))
     }

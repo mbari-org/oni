@@ -100,10 +100,10 @@ class NatsStartupSuite extends munit.FunSuite:
             while message.isEmpty && System.currentTimeMillis() < deadline do
                 EventBus.RxSubject.onNext(ChangeEvent(Action.UPDATED, DataType.CONCEPT_NAME, java.lang.Long.valueOf(77)))
                 message = Option(received.poll(1, TimeUnit.SECONDS)).flatMap(json => json.reify[NatsMessage].toOption)
-            assertEquals(message.map(m => (m.dataType, m.id)), Some(("CONCEPT_NAME", Some("77"))))
+            assertEquals(message.map(m => (m.dataType, m.id)), Some(("ConceptName", Some("77"))))
 
             // And it now hears about changes from other instances
-            val fromOther = NatsMessage("DELETED", "MEDIA", Some("5"))
+            val fromOther = NatsMessage("Deleted", "Media", Some("5"))
             nc.publish(topic, fromOther.stringify.getBytes(StandardCharsets.UTF_8))
             nc.flush(Duration.ofSeconds(2))
             val deadline2 = System.currentTimeMillis() + 5000

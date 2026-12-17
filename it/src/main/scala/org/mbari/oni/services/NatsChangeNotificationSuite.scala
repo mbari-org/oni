@@ -108,10 +108,10 @@ trait NatsChangeNotificationSuite extends DataInitializer with UserAuthMixin:
         runWithUserAuth(user => conceptNameService.addName(dto, user.username)) match
             case Left(e)  => fail(e.toString)
             case Right(_) =>
-                val msg = awaitMessage(m => m.action == "CREATED" && m.dataType == "CONCEPT_NAME")
+                val msg = awaitMessage(m => m.action == "Created" && m.dataType == "ConceptName")
                 assert(
                     msg.exists(_.id.isDefined),
-                    s"No CREATED CONCEPT_NAME message with an id. Got: ${received.asScala}"
+                    s"No Created ConceptName message with an id. Got: ${received.asScala}"
                 )
     }
 
@@ -133,7 +133,7 @@ trait NatsChangeNotificationSuite extends DataInitializer with UserAuthMixin:
         assert(insertedId.isDefined, "The insert should have been flushed before the rollback")
         Thread.sleep(1500) // generous time for a (wrong) message to arrive
         assert(
-            !received.asScala.exists(m => m.dataType == "CONCEPT_NAME" && m.id == insertedId),
+            !received.asScala.exists(m => m.dataType == "ConceptName" && m.id == insertedId),
             s"A message was sent for a rolled back insert: ${received.asScala}"
         )
     }
@@ -148,14 +148,14 @@ trait NatsChangeNotificationSuite extends DataInitializer with UserAuthMixin:
             case Left(e)  => fail(e.toString)
             case Right(r) =>
                 assert(r.count > 0)
-                val msg = awaitMessage(m => m.action == "UPDATED" && m.dataType == "LINK_REALIZATION")
-                assert(msg.isDefined, s"No UPDATED LINK_REALIZATION message. Got: ${received.asScala}")
+                val msg = awaitMessage(m => m.action == "Updated" && m.dataType == "LinkRealization")
+                assert(msg.isDefined, s"No Updated LinkRealization message. Got: ${received.asScala}")
                 assertEquals(msg.get.id, None)
     }
 
     /** Plays the part of an Oni instance, identified by its origin header, announcing a change. */
     private def sendFromOtherInstance(origin: String): Unit =
-        val message = NatsMessage("UPDATED", "CONCEPT", Some("1"))
+        val message = NatsMessage("Updated", "Concept", Some("1"))
         val headers = new Headers().put(NatsObservable.originHeader, origin)
         subscriber.publish(topic, headers, message.stringify.getBytes(StandardCharsets.UTF_8))
         subscriber.flush(java.time.Duration.ofSeconds(2))

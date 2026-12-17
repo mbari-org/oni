@@ -24,12 +24,12 @@ import org.mbari.oni.jpa.ChangeEvent
  * cache) without sending the entire record. The client queries Oni for the current state.
  *
  * @param action
- *   1 of CREATED, UPDATED, or DELETED
+ *   1 of Created, Updated, or Deleted, like annosaurus's
  * @param dataType
- *   The kind of record that changed, e.g. CONCEPT, CONCEPT_NAME, LINK_REALIZATION
+ *   The kind of record that changed, in UpperCamelCase like annosaurus's, e.g. Concept, ConceptName, LinkRealization
  * @param conceptId
  *   The id of the concept that owns the changed record, read when the change committed, so deletes have it too. None
- *   when there's no single owner (a bulk change, or a REFERENCE, which many concepts share); clients should then
+ *   when there's no single owner (a bulk change, or a Reference, which many concepts share); clients should then
  *   refresh whatever of this dataType they show.
  * @param recordId
  *   The primary key of the changed record. None in a scoped `reload`, when many records changed (e.g. a bulk rename of
@@ -46,8 +46,8 @@ object SseMessage:
 
     def from(event: ChangeEvent): SseMessage =
         SseMessage(
-            event.action().toString,
-            event.dataType().toString,
+            event.action().camelCaseName,
+            event.dataType().camelCaseName,
             Option(event.conceptId()).map(_.longValue()),
             Option(event.id()).map(_.toString)
         )
