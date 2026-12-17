@@ -20,17 +20,18 @@ import org.mbari.oni.cache.{KnowledgebaseCache, KnowledgebaseCacheFixture}
 
 import org.mbari.oni.domain.{ConceptNameCreate, ConceptNameTypes, LinkRenameToConceptRequest}
 import org.mbari.oni.etc.jdk.Strings
+import org.mbari.oni.etc.rxjava.EventBus
 import org.mbari.oni.jpa.ChangeEvent.{Action, DataType}
 import org.mbari.oni.jpa.EntityManagerFactories.*
 import org.mbari.oni.jpa.entities.ConceptNameEntity
 import org.mbari.oni.jpa.repositories.ConceptRepository
-import org.mbari.oni.jpa.{ChangeBus, ChangeEvent, DataInitializer}
+import org.mbari.oni.jpa.{ChangeEvent, DataInitializer}
 
 import java.util.concurrent.CopyOnWriteArrayList
 import scala.jdk.CollectionConverters.*
 
 /**
- * Verifies that committed changes are published on the ChangeBus (and so clear the KnowledgebaseCache), and that rolled back
+ * Verifies that committed changes are published on the EventBus (and so clear the KnowledgebaseCache), and that rolled back
  * transactions publish nothing.
  */
 trait ChangeNotificationSuite extends DataInitializer with UserAuthMixin:
@@ -39,14 +40,14 @@ trait ChangeNotificationSuite extends DataInitializer with UserAuthMixin:
     lazy val linkTemplateService: LinkTemplateService       = new LinkTemplateService(entityManagerFactory)
     lazy val linkRealizationService: LinkRealizationService = new LinkRealizationService(entityManagerFactory)
 
-    /** Runs fn and returns the events published on the ChangeBus while it ran. */
+    /** Runs fn and returns the events published on the EventBus while it ran. */
     private def capture[T](fn: => T): (T, Seq[ChangeEvent]) =
         val events      = new CopyOnWriteArrayList[ChangeEvent]()
-        val unsubscribe = ChangeBus.subscribe(e => events.add(e))
+        val subscription = EventBus.RxSubject.ofType(classOf[ChangeEvent]).subscribe(e => events.add(e))
         try
             val result = fn
             (result, events.asScala.toSeq)
-        finally unsubscribe.run()
+        finally subscription.dispose()
 
     test("committed inserts are published") {
         val (root, events) = capture(init(2, 2))

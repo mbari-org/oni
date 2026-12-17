@@ -20,7 +20,8 @@ import jakarta.persistence.EntityManagerFactory
 import org.mbari.oni.domain.ErrorMsg
 import org.mbari.oni.etc.circe.CirceCodecs.given
 import org.mbari.oni.etc.jwt.JwtService
-import org.mbari.oni.jpa.{ChangeBus, ChangeEvent}
+import org.mbari.oni.etc.rxjava.EventBus
+import org.mbari.oni.jpa.ChangeEvent
 import org.mbari.oni.services.UserAccountService
 import sttp.tapir.json.circe.*
 import sttp.tapir.server.ServerEndpoint
@@ -46,9 +47,10 @@ class CacheEndpoints(entityManagerFactory: EntityManagerFactory)(using
         .out(jsonBody[Unit])
         .name("clearCache")
         .description(
-            "Clear the in-memory knowledgebase cache so the next request reloads from the database. Use this after " +
-                "changing the database directly (e.g. a manual SQL fix). When NATS messaging is enabled, every Oni " +
-                "instance clears its cache. Requires an administrator login; API key tokens are not accepted"
+            "Clear the in-memory knowledgebase cache so the next request reloads from the database. Connected SSE " +
+                "clients are told to reload. Use this after changing the database directly (e.g. a manual SQL fix). " +
+                "When NATS messaging is enabled, every Oni instance does the same. Requires an administrator login; " +
+                "API key tokens are not accepted"
         )
         .tag(tag)
 
@@ -56,9 +58,9 @@ class CacheEndpoints(entityManagerFactory: EntityManagerFactory)(using
         .serverSecurityLogic(jwtOpt => verifyUserAsync(jwtOpt, userAccountService.findByUserName, _.isAdministrator))
         .serverLogic { _ => _ =>
             Future {
-                // Same path as a real change: the local cache clears through its ChangeBus subscription, and
-                // NatsBridge forwards the event so other instances clear too
-                ChangeBus.publish(ChangeEvent.Action.UPDATED, ChangeEvent.DataType.CONCEPT, null)
+                // Same path as a real change: the local cache clears through its EventBus subscription, and
+                // Nats forwards the event so other instances clear too
+                EventBus.RxSubject.onNext(ChangeEvent(ChangeEvent.Action.UPDATED, ChangeEvent.DataType.CONCEPT, null))
                 Right(())
             }
         }

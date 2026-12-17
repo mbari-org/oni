@@ -30,6 +30,7 @@ object Dependencies:
     lazy val munit                   = "org.scalameta"                 %% "munit"                      % "1.3.6"
     lazy val oracle                  = "com.oracle.ojdbc"               % "ojdbc8"                     % "19.3.0.0"
     lazy val postgresql              = "org.postgresql"                 % "postgresql"                 % "42.7.14"
+    lazy val rxJava3                 = "io.reactivex.rxjava3"           % "rxjava"                     % "3.1.12"
     val slf4jVersion                 = "2.0.20"
     lazy val slf4jJulBridge          = "org.slf4j"                      % "jul-to-slf4j"               % slf4jVersion
     lazy val slf4jSystem             = "org.slf4j"                      % "slf4j-jdk-platform-logging" % slf4jVersion

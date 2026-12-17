@@ -18,11 +18,12 @@ package org.mbari.oni.services
 
 import org.mbari.oni.cache.{KnowledgebaseCache, KnowledgebaseCacheFixture}
 
-import io.nats.client.Nats
+import io.nats.client.Nats as JNats
+import io.nats.client.impl.Headers
 import org.mbari.oni.domain.{ConceptNameCreate, ConceptNameTypes, LinkRenameToConceptRequest}
 import org.mbari.oni.etc.circe.CirceCodecs.{*, given}
 import org.mbari.oni.etc.jdk.Strings
-import org.mbari.oni.etc.nats.{NatsConfig, NatsMessage, NatsPublisher, NatsSubscriber}
+import org.mbari.oni.etc.nats.{Nats, NatsConfig, NatsMessage, NatsObservable}
 import org.mbari.oni.jpa.DataInitializer
 import org.mbari.oni.jpa.EntityManagerFactories.*
 import org.mbari.oni.jpa.entities.ConceptNameEntity
@@ -36,8 +37,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import scala.jdk.CollectionConverters.*
 
 /**
- * End to end: a real database transaction goes through Hibernate's post-commit listener, the ChangeBus, the NatsBridge
- * and the NatsPublisher, and arrives at a real NATS server. A rolled back transaction must send nothing.
+ * End to end: a real database transaction goes through Hibernate's post-commit listener, the EventBus and Nats, and
+ * arrives at a real NATS server. A rolled back transaction must send nothing.
  */
 trait NatsChangeNotificationSuite extends DataInitializer with UserAuthMixin:
 
@@ -54,19 +55,15 @@ trait NatsChangeNotificationSuite extends DataInitializer with UserAuthMixin:
 
     private lazy val natsUrl = s"nats://localhost:${container.getMappedPort(4222)}"
 
-    private lazy val publisher = NatsPublisher
+    // Publishes this instance's changes and listens for other instances', just like Main does
+    private lazy val nats = Nats
         .autowire(Some(NatsConfig(natsUrl, enable = true, topic = topic)))
-        .getOrElse(fail("NatsPublisher.autowire returned None"))
-
-    // Listens for changes made by other Oni instances, just like Main does
-    private lazy val natsSubscriber = NatsSubscriber
-        .autowire(Some(NatsConfig(natsUrl, enable = true, topic = topic)))
-        .getOrElse(fail("NatsSubscriber.autowire returned None"))
+        .getOrElse(fail("Nats.autowire returned None"))
 
     private val received = new CopyOnWriteArrayList[NatsMessage]()
 
     private lazy val subscriber =
-        val nc         = Nats.connect(natsUrl)
+        val nc         = JNats.connect(natsUrl)
         val dispatcher = nc.createDispatcher(msg =>
             io.circe
                 .parser
@@ -78,14 +75,12 @@ trait NatsChangeNotificationSuite extends DataInitializer with UserAuthMixin:
         nc
 
     override def beforeAll(): Unit =
-        publisher // starts the container and the publisher
-        subscriber
-        // It connects in the background. Don't start the tests until it is listening.
-        assert(natsSubscriber.awaitReady(java.time.Duration.ofSeconds(10)), "The NatsSubscriber never became ready")
+        subscriber // starts the container
+        // Nats connects in the background. Don't start the tests until it is listening.
+        assert(nats.awaitReady(java.time.Duration.ofSeconds(10)), "Nats never became ready")
 
     override def afterAll(): Unit =
-        natsSubscriber.close()
-        publisher.close()
+        nats.close()
         subscriber.close()
         container.stop()
 
@@ -113,10 +108,10 @@ trait NatsChangeNotificationSuite extends DataInitializer with UserAuthMixin:
         runWithUserAuth(user => conceptNameService.addName(dto, user.username)) match
             case Left(e)  => fail(e.toString)
             case Right(_) =>
-                val msg = awaitMessage(m => m.action == "CREATED" && m.dataType == "CONCEPT_NAME")
+                val msg = awaitMessage(m => m.action == "Created" && m.dataType == "ConceptName")
                 assert(
                     msg.exists(_.id.isDefined),
-                    s"No CREATED CONCEPT_NAME message with an id. Got: ${received.asScala}"
+                    s"No Created ConceptName message with an id. Got: ${received.asScala}"
                 )
     }
 
@@ -138,7 +133,7 @@ trait NatsChangeNotificationSuite extends DataInitializer with UserAuthMixin:
         assert(insertedId.isDefined, "The insert should have been flushed before the rollback")
         Thread.sleep(1500) // generous time for a (wrong) message to arrive
         assert(
-            !received.asScala.exists(m => m.dataType == "CONCEPT_NAME" && m.id == insertedId),
+            !received.asScala.exists(m => m.dataType == "ConceptName" && m.id == insertedId),
             s"A message was sent for a rolled back insert: ${received.asScala}"
         )
     }
@@ -153,15 +148,16 @@ trait NatsChangeNotificationSuite extends DataInitializer with UserAuthMixin:
             case Left(e)  => fail(e.toString)
             case Right(r) =>
                 assert(r.count > 0)
-                val msg = awaitMessage(m => m.action == "UPDATED" && m.dataType == "LINK_REALIZATION")
-                assert(msg.isDefined, s"No UPDATED LINK_REALIZATION message. Got: ${received.asScala}")
+                val msg = awaitMessage(m => m.action == "Updated" && m.dataType == "LinkRealization")
+                assert(msg.isDefined, s"No Updated LinkRealization message. Got: ${received.asScala}")
                 assertEquals(msg.get.id, None)
     }
 
-    /** Plays the part of another Oni instance announcing a change. */
-    private def sendFromOtherInstance(source: String): Unit =
-        val message = NatsMessage("UPDATED", "CONCEPT", Some("1"), Some(source))
-        subscriber.publish(topic, message.stringify.getBytes(StandardCharsets.UTF_8))
+    /** Plays the part of an Oni instance, identified by its origin header, announcing a change. */
+    private def sendFromOtherInstance(origin: String): Unit =
+        val message = NatsMessage("Updated", "Concept", Some("1"))
+        val headers = new Headers().put(NatsObservable.originHeader, origin)
+        subscriber.publish(topic, headers, message.stringify.getBytes(StandardCharsets.UTF_8))
         subscriber.flush(java.time.Duration.ofSeconds(2))
 
     /** A ConceptService that counts how often the database is actually consulted. */
@@ -201,7 +197,7 @@ trait NatsChangeNotificationSuite extends DataInitializer with UserAuthMixin:
         val cache   = new KnowledgebaseCache(entityManagerFactory, KnowledgebaseCacheFixture.TestConfig, countingService(lookups), conceptNameService)
         try
             cache.findByName(name)
-            sendFromOtherInstance(NatsMessage.InstanceId)
+            sendFromOtherInstance(nats.instanceId)
             Thread.sleep(1500) // generous time for a (wrong) clear to happen
             cache.findByName(name)
             assertEquals(lookups.get, 1, "Our own message should not have cleared the cache")

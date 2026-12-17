@@ -110,6 +110,7 @@ lazy val oni = project
             munit           % Test,
             oracle,
             postgresql,
+            rxJava3,
             slf4jSystem,
             tapirCirce,
             tapirPrometheus,

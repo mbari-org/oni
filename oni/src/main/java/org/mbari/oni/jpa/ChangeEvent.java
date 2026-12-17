@@ -21,26 +21,23 @@ import org.mbari.oni.jpa.entities.*;
 import java.util.Optional;
 
 /**
- * Describes a committed change to persistent data. Instances are published on the {@link ChangeBus}, either by the
- * {@link CommitNotifier} (for changes made through Hibernate) or explicitly by code that bypasses Hibernate's entity
- * lifecycle (e.g. bulk native updates).
+ * Describes a committed change to persistent data. Instances are published on
+ * {@link org.mbari.oni.etc.rxjava.EventBus#RxSubject}, either by the {@link CommitNotifier} (for changes made through
+ * Hibernate) or explicitly by code that bypasses Hibernate's entity lifecycle (e.g. bulk native updates). Changes made
+ * by other Oni instances arrive on {@link org.mbari.oni.etc.rxjava.EventBus#RemoteRxSubject} instead.
  *
  * @param action   what happened
  * @param dataType the kind of record that changed
- * @param id       the primary key of the affected record, or null if many/unknown records were affected
- * @param remote   true if the change was made by another Oni instance and learned about via messaging. Remote events
- *                 must never be forwarded back out, or instances would echo each other's messages forever.
+ * @param id        the primary key of the affected record, or null if many/unknown records were affected
+ * @param conceptId the id of the concept that owns the record, read when the change committed (see
+ *                  {@link ConceptOwner}). Null when there's no single owner: bulk changes, references, user data, or an
+ *                  owner that couldn't be read without a query.
  */
-public record ChangeEvent(Action action, DataType dataType, Object id, boolean remote) {
+public record ChangeEvent(Action action, DataType dataType, Object id, Long conceptId) {
 
-    /** A change made by this instance. */
+    /** A change with no known owning concept, e.g. a bulk update or a cache clear. */
     public ChangeEvent(Action action, DataType dataType, Object id) {
-        this(action, dataType, id, false);
-    }
-
-    /** A change made by another instance. */
-    public static ChangeEvent fromRemote(Action action, DataType dataType, Object id) {
-        return new ChangeEvent(action, dataType, id, true);
+        this(action, dataType, id, null);
     }
 
     /**
@@ -54,7 +51,32 @@ public record ChangeEvent(Action action, DataType dataType, Object id, boolean r
     public enum Action {
         CREATED,
         UPDATED,
-        DELETED
+        DELETED;
+
+        /** The name sent to SSE clients and over NATS, like annosaurus's: e.g. {@code CREATED} is {@code Created}. */
+        public String camelCaseName() {
+            return camelCase(name());
+        }
+
+        /**
+         * The action with this name, in UpperCamelCase ({@link #camelCaseName()}) or as the constant's name, which
+         * older Oni instances send over NATS.
+         */
+        public static Optional<Action> fromName(String name) {
+            for (var action : values()) {
+                if (action.camelCaseName().equals(name) || action.name().equals(name)) return Optional.of(action);
+            }
+            return Optional.empty();
+        }
+    }
+
+    /** An enum constant's name in UpperCamelCase, e.g. {@code CONCEPT_NAME} is {@code ConceptName}. */
+    private static String camelCase(String constantName) {
+        var sb = new StringBuilder();
+        for (var word : constantName.split("_")) {
+            sb.append(word.charAt(0)).append(word.substring(1).toLowerCase());
+        }
+        return sb.toString();
     }
 
     public enum DataType {
@@ -68,6 +90,25 @@ public record ChangeEvent(Action action, DataType dataType, Object id, boolean r
         PREFERENCE_NODE,
         REFERENCE,
         USER_ACCOUNT;
+
+        /**
+         * The name sent to SSE clients and over NATS, in UpperCamelCase to match annosaurus's {@code dataType}
+         * values: e.g. {@code CONCEPT_NAME} is {@code ConceptName}.
+         */
+        public String camelCaseName() {
+            return camelCase(name());
+        }
+
+        /**
+         * The type with this name, in UpperCamelCase ({@link #camelCaseName()}) or as the constant's name, which older
+         * Oni instances send over NATS.
+         */
+        public static Optional<DataType> fromName(String name) {
+            for (var type : values()) {
+                if (type.camelCaseName().equals(name) || type.name().equals(name)) return Optional.of(type);
+            }
+            return Optional.empty();
+        }
 
         public static Optional<DataType> of(Class<?> entityClass) {
             if (ConceptEntity.class.isAssignableFrom(entityClass)) return Optional.of(CONCEPT);

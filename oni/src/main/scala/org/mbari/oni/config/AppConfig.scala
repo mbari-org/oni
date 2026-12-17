@@ -19,6 +19,7 @@ package org.mbari.oni.config
 import com.typesafe.config.ConfigFactory
 import jakarta.persistence.EntityManagerFactory
 import org.mbari.oni.etc.nats.NatsConfig
+import org.mbari.oni.etc.sse.SseConfig
 import org.mbari.oni.jpa.EntityManagerFactories
 
 /**
@@ -81,6 +82,16 @@ object AppConfig:
                 System
                     .getLogger(getClass.getName)
                     .log(System.Logger.Level.WARNING, "Failed to load NATS configuration", e)
+                None
+
+    /** SSE is optional. If the settings are missing or invalid we log a warning and run without it. */
+    lazy val DefaultSseConfig: Option[SseConfig] =
+        try Some(SseConfig.from(Config))
+        catch
+            case e: Exception =>
+                System
+                    .getLogger(getClass.getName)
+                    .log(System.Logger.Level.WARNING, "Failed to load SSE configuration", e)
                 None
 
     lazy val DefaultEntityManagerFactory: EntityManagerFactory =

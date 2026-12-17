@@ -21,6 +21,7 @@ import io.circe.*
 import io.circe.generic.semiauto.*
 import org.mbari.oni.domain.*
 import org.mbari.oni.etc.nats.NatsMessage
+import org.mbari.oni.etc.sse.SseMessage
 import org.mbari.oni.util.HexUtil
 
 import java.net.{URI, URL}
@@ -191,6 +192,9 @@ object CirceCodecs:
     // --- Messaging ---
     given Decoder[NatsMessage] = deriveDecoder
     given Encoder[NatsMessage] = deriveEncoder
+
+    given Decoder[SseMessage] = deriveDecoder
+    given Encoder[SseMessage] = deriveEncoder
 
     val CustomPrinter: Printer = Printer(
         dropNullValues = true,

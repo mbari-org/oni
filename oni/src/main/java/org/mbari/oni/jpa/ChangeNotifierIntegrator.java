@@ -34,6 +34,8 @@ public class ChangeNotifierIntegrator implements Integrator {
     public void integrate(Metadata metadata, BootstrapContext bootstrapContext, SessionFactoryImplementor sessionFactory) {
         var registry = sessionFactory.getServiceRegistry().requireService(EventListenerRegistry.class);
         var notifier = new CommitNotifier();
+        // Appended, so it runs after Hibernate's own delete listener has loaded and scheduled the entity
+        registry.appendListeners(EventType.DELETE, notifier);
         registry.appendListeners(EventType.POST_COMMIT_INSERT, notifier);
         registry.appendListeners(EventType.POST_COMMIT_UPDATE, notifier);
         registry.appendListeners(EventType.POST_COMMIT_DELETE, notifier);

@@ -16,13 +16,15 @@
 
 package org.mbari.oni.endpoints
 
+import io.reactivex.rxjava3.core.Observable
 import org.mbari.oni.cache.KnowledgebaseCacheFixture
 import org.mbari.oni.domain.{ConceptNameTypes, UserAccountRoles}
 import org.mbari.oni.etc.jwt.JwtService
-import org.mbari.oni.etc.nats.NatsBridge
+import org.mbari.oni.etc.nats.NatsObservable
+import org.mbari.oni.etc.rxjava.EventBus
 import org.mbari.oni.jpa.EntityManagerFactories.*
 import org.mbari.oni.jpa.entities.ConceptEntity
-import org.mbari.oni.jpa.{ChangeBus, ChangeEvent, DataInitializer}
+import org.mbari.oni.jpa.{ChangeEvent, DataInitializer}
 import sttp.model.StatusCode
 
 import java.util.concurrent.CopyOnWriteArrayList
@@ -43,14 +45,14 @@ trait CacheEndpointsSuite extends EndpointsSuite with DataInitializer with Endpo
         )
         name
 
-    /** Runs fn and returns the events published on the ChangeBus while it ran */
+    /** Runs fn and returns the events published on the EventBus while it ran */
     private def capture(fn: => Unit): Seq[ChangeEvent] =
         val events      = new CopyOnWriteArrayList[ChangeEvent]()
-        val unsubscribe = ChangeBus.subscribe(e => events.add(e))
+        val subscription = EventBus.RxSubject.ofType(classOf[ChangeEvent]).subscribe(e => events.add(e))
         try
             fn
             events.asScala.toSeq
-        finally unsubscribe.run()
+        finally subscription.dispose()
 
     test("an administrator can clear the cache") {
         val root = init(2, 0)
@@ -65,12 +67,11 @@ trait CacheEndpointsSuite extends EndpointsSuite with DataInitializer with Endpo
         )
 
         assertEquals(knowledgebaseCache.findUp(name), None, "The cache should have been cleared")
-        // The clear is a normal local change event, so NatsBridge forwards it to other instances
-        val clearEvents = events.filter(e => e.dataType() == ChangeEvent.DataType.CONCEPT && !e.remote())
+        // The clear is a normal local change event, so Nats publishes it to other instances
+        val clearEvents = events.filter(e => e.dataType() == ChangeEvent.DataType.CONCEPT)
         assertEquals(clearEvents.size, 1)
-        val bridge      = NatsBridge(_ => ())
-        try assert(bridge.handle(clearEvents.head).isDefined, "NatsBridge should forward the clear")
-        finally bridge.close()
+        val published   = NatsObservable(Observable.just[Any](clearEvents.head)).toList.blockingGet()
+        assertEquals(published.size, 1, "Nats should publish the clear")
     }
 
     test("a maintainer is forbidden") {
