@@ -26,10 +26,11 @@ import org.mbari.oni.domain.{
     LinkUpdate,
     LinkUtilities
 }
+import org.mbari.oni.etc.rxjava.EventBus
 import org.mbari.oni.jpa.EntityManagerFactories.*
 import org.mbari.oni.jpa.entities.{HistoryEntity, HistoryEntityFactory, LinkTemplateEntity, UserAccountEntity}
 import org.mbari.oni.jpa.repositories.{ConceptRepository, LinkTemplateRepository}
-import org.mbari.oni.jpa.{ChangeBus, ChangeEvent}
+import org.mbari.oni.jpa.ChangeEvent
 import org.mbari.oni.{ConceptNameNotFound, ItemNotFound, LinkRealizationIdNotFound, LinkTemplateIdNotFound}
 
 import scala.jdk.CollectionConverters.*
@@ -241,7 +242,7 @@ class LinkTemplateService(entityManagerFactory: EntityManagerFactory):
                 .map(response =>
                     // Native bulk updates skip Hibernate's entity lifecycle, so notify explicitly (after commit)
                     if response.count > 0 then
-                        ChangeBus.publish(ChangeEvent.Action.UPDATED, ChangeEvent.DataType.LINK_TEMPLATE, null)
+                        EventBus.RxSubject.onNext(ChangeEvent(ChangeEvent.Action.UPDATED, ChangeEvent.DataType.LINK_TEMPLATE, null))
                     response
                 )
 

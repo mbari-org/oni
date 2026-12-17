@@ -16,15 +16,20 @@
 
 package org.mbari.oni.etc.sse
 
-import java.time.Duration
-
 /**
- * Configuration for the server-sent events endpoint from application.conf/reference.conf
  * @param enable
  *   true if the SSE endpoint should be registered
- * @param path
- *   the path, relative to the server's context path, that clients connect to, e.g. "events"
- * @param heartbeat
- *   how often a comment frame is sent to keep connections alive through proxies that drop idle connections
+ * @param keepAliveMillis
+ *   how often a `: ping` comment is sent, so proxies don't close idle connections
+ *
+ * Shared with annosaurus (org.mbari.annosaurus.etc.sse): keep the two copies alike.
  */
-final case class SseConfig(enable: Boolean, path: String, heartbeat: Duration)
+final case class SseConfig(enable: Boolean, keepAliveMillis: Long)
+
+object SseConfig:
+
+    def from(config: com.typesafe.config.Config): SseConfig =
+        SseConfig(
+            enable = config.getBoolean("messaging.sse.enable"),
+            keepAliveMillis = config.getDuration("messaging.sse.keepalive").toMillis
+        )

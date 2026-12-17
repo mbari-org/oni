@@ -86,14 +86,7 @@ object AppConfig:
 
     /** SSE is optional. If the settings are missing or invalid we log a warning and run without it. */
     lazy val DefaultSseConfig: Option[SseConfig] =
-        try
-            Some(
-                SseConfig(
-                    enable = Config.getBoolean("sse.enable"),
-                    path = Config.getString("sse.path"),
-                    heartbeat = Config.getDuration("sse.heartbeat")
-                )
-            )
+        try Some(SseConfig.from(Config))
         catch
             case e: Exception =>
                 System

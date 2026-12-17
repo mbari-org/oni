@@ -22,8 +22,9 @@ import io.vertx.ext.web.Router
 import org.mbari.oni.config.AppConfig
 import org.mbari.oni.etc.jdk.Loggers
 import org.mbari.oni.etc.jdk.Loggers.given
-import org.mbari.oni.etc.nats.{NatsPublisher, NatsSubscriber}
-import org.mbari.oni.etc.sse.{SseBroadcaster, SseRoutes}
+import org.mbari.oni.etc.nats.Nats
+import org.mbari.oni.etc.rxjava.EventBus
+import org.mbari.oni.etc.sse.SSE
 import sttp.tapir.server.vertx.VertxFutureServerInterpreter.VertxFutureToScalaFuture
 import sttp.tapir.server.vertx.{VertxFutureServerInterpreter, VertxFutureServerOptions}
 
@@ -57,13 +58,11 @@ object Main:
         val port = sys.env.get("HTTP_PORT").flatMap(_.toIntOption).getOrElse(8080)
         log.atInfo.log(s"Starting ${AppConfig.Name} v${AppConfig.Version} on port $port")
 
-        // Publishes concept changes to NATS (if enabled) so downstream apps can refresh their caches
-        val natsPublisher  = NatsPublisher.autowire(AppConfig.DefaultNatsConfig)
-        // Learns about changes made by other Oni instances so we can clear our own caches
-        val natsSubscriber = NatsSubscriber.autowire(AppConfig.DefaultNatsConfig)
+        // Publishes this instance's concept changes to NATS (if enabled), and puts other instances' changes on
+        // EventBus.RemoteRxSubject so our caches and SSE clients hear about them too
+        val nats = Nats.autowire(AppConfig.DefaultNatsConfig)
         sys.addShutdownHook:
-            natsSubscriber.foreach(_.close())
-            natsPublisher.foreach(_.close())
+            nats.foreach(_.close())
 
         val serverOptions = VertxFutureServerOptions
             .customiseInterceptors
@@ -96,16 +95,12 @@ object Main:
                 ctx.next()
             )
 
-        // Push concept changes to clients connected to the SSE endpoint (if enabled)
-        val sseBroadcaster = AppConfig.DefaultSseConfig.filter(_.enable).map: config =>
-            val broadcaster = SseBroadcaster(Endpoints.entityMangerFactory)
-            val path        = s"/${AppConfig.DefaultHttpConfig.contextPath}/${config.path}"
-            SseRoutes.register(router, broadcaster, path)
-            vertx.setPeriodic(config.heartbeat.toMillis, _ => broadcaster.heartbeat())
-            log.atInfo.log(s"Adding route:      GET $path (server-sent events)")
-            broadcaster
-        sys.addShutdownHook:
-            sseBroadcaster.foreach(_.close())
+        // Push concept changes, local and from other instances, to clients connected to the SSE endpoint (if enabled)
+        SSE.autowire(AppConfig.DefaultSseConfig, EventBus.AllChanges)
+            .foreach: sse =>
+                val path = s"/${AppConfig.DefaultHttpConfig.contextPath}/events"
+                router.get(path).handler(sse)
+                log.atInfo.log(s"Adding route:      GET $path (server-sent events)")
 
         val interpreter = VertxFutureServerInterpreter(serverOptions)
 

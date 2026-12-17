@@ -1,6 +1,6 @@
 # SSE events
 
-Status: implemented on branch `SSE-endpoint`. The format may change before release.
+Status: implemented on branch `SSE-endpoint`. The format may change before release. The event format and the SSE classes are shared with annosaurus (see `SSE-Shared.md`).
 
 ONI streams notifications about committed changes to concept data over Server-Sent Events (SSE). Any client can connect: a web app, a service, or a script. Events are hints. Each one says that something changed and, when ONI can tell, which concept it belongs to. Clients fetch the data they need from the REST API. Events never carry the data itself.
 
@@ -10,21 +10,21 @@ The stream has no filters. Every connected client receives every concept-data ev
 
 - `GET /v1/events` returns `text/event-stream`. The path assumes the default context path `/v1`.
 - No authentication, and no CORS headers. A browser client must be same-origin or proxied, as the rest of the API is.
-- Settings live in the `sse` block of `oni/src/main/resources/reference.conf`:
-  - `sse.enable` (`SSE_ENABLE`, default `true`). When false, the route is not registered, so the endpoint returns 404.
-  - `sse.path` (`SSE_PATH`, default `events`). Relative to the context path.
-  - `sse.heartbeat` (`SSE_HEARTBEAT`, default `30 seconds`). A HOCON duration; a bare number means milliseconds.
+- The path is fixed at `events`, relative to the context path, as in annosaurus.
+- Settings live in the `messaging.sse` block of `oni/src/main/resources/reference.conf`, as in annosaurus:
+  - `messaging.sse.enable` (`MESSAGING_SSE_ENABLE`, default `true`). When false, the route is not registered, so the endpoint returns 404.
+  - `messaging.sse.keepalive` (`MESSAGING_SSE_KEEPALIVE`, default `30 seconds`). How often `: ping` is sent. A HOCON duration; a bare number means milliseconds. It must be positive.
 - ONI logs the route at startup, labelled as server-sent events.
 
 ## Connection lifecycle
 
 1. The first line of the stream is `retry: 3000`, so EventSource reconnects after three seconds.
-2. The server then registers the client and sends a `sync` event.
-3. Change events follow as they are published.
+2. The server then subscribes the connection to the broadcaster and sends a `sync` event.
+3. `created`, `updated`, `deleted` and `reload` events follow as they are published.
 4. Every 30 seconds, every client receives a comment line, `: ping`. EventSource ignores it.
-5. A client is dropped when a write to it fails, or when its outgoing buffer fills because it has stopped reading. ONI closes that connection. The client reconnects and gets a new `sync`.
+5. A client is dropped when it can't keep up: more than 1,000 frames are waiting for its event loop, or its outgoing buffer fills because it has stopped reading. ONI releases its subscription straight away and closes its connection. The client reconnects and gets a new `sync`.
 
-Registration happens before the `sync` is sent. So a change committed before the `sync` is visible to any read that starts after it, and a change committed after registration reaches the client as an event (or inside a refresh-everything). A change event can arrive just before the `sync`. Both trigger a refresh, so the order doesn't matter.
+The subscription is made before the `sync` is sent. So a change committed before the `sync` is visible to any read that starts after it, and a change committed after the subscription reaches the client as an event (or inside a `reload`).
 
 There are no event ids and no replay. A reconnect starts a new stream, and its `sync` is the only catch-up.
 
@@ -41,29 +41,41 @@ data: {}
 
 Anything may have changed since the client last saw the stream. The client should refresh everything it shows. The `data` line is required. Without it, EventSource won't dispatch the event.
 
-### change
+### created, updated, deleted
+
+One record changed. The event is named after the action, in lower case.
 
 ```
-event: change
-data: {"action":"UPDATED","dataType":"MEDIA","conceptId":42,"conceptName":"Lophogastrida","recordId":"17"}
+event: updated
+data: {"action":"UPDATED","dataType":"MEDIA","conceptId":42,"recordId":"17"}
 ```
 
-- `action`: `CREATED`, `UPDATED`, or `DELETED`.
+- `action`: `CREATED`, `UPDATED`, or `DELETED`, the same as the event name.
 - `dataType`: `CONCEPT`, `CONCEPT_METADATA`, `CONCEPT_NAME`, `MEDIA`, `LINK_REALIZATION`, `LINK_TEMPLATE`, `REFERENCE`, or `HISTORY`. User accounts and preferences are never sent.
-- `conceptId` (optional): the concept that owns the changed data. See Concept identification.
-- `conceptName` (optional): the concept's primary name when the message was built. Names change, so key on `conceptId`.
-- `recordId` (optional): the primary key of the changed record. Absent for bulk changes.
+- `conceptId` (optional): the concept that owns the changed record. See Concept identification.
+- `recordId`: the primary key of the changed record.
 
 Optional fields are omitted when they have no value. Clients should ignore unknown fields and unknown `dataType` values.
 
-A `change` without `conceptId` means refresh everything:
+An event without `conceptId` (only `REFERENCE`, which many concepts share) means refresh whatever of that `dataType` the client shows. It never means refresh everything; that is what `reload` is for.
+
+### reload
+
+Many records changed, or ONI can't say which. With empty data, anything may have changed, and the client refreshes everything:
 
 ```
-event: change
-data: {"action":"UPDATED","dataType":"CONCEPT"}
+event: reload
+data: {}
 ```
 
-ONI sends one when a change can't be tied to a concept, when events were dropped under load, and after `POST /v1/cache/clear`. The `action` and `dataType` on it carry no meaning.
+ONI sends it when events were dropped under load, after `POST /v1/cache/clear`, and when the NATS subscription is made or restored.
+
+A bulk change to one type (`toconcept/rename` on link realizations or link templates) sends a `reload` scoped by `action` and `dataType`. The client refreshes whatever of that type it shows:
+
+```
+event: reload
+data: {"action":"UPDATED","dataType":"LINK_REALIZATION"}
+```
 
 ### Heartbeat
 
@@ -72,64 +84,67 @@ ONI sends one when a change can't be tied to a concept, when events were dropped
 ## What produces events
 
 - **Committed changes made through ONI.** A Hibernate post-commit listener (`CommitNotifier`) publishes one event per inserted, updated, or deleted record of a covered type, after the commit. Rolled-back work produces nothing.
-- **Native bulk renames.** `toconcept/rename` on link realizations and link templates publishes one change with no `conceptId` and no `recordId`.
-- **Cache clear.** `POST /v1/cache/clear` (administrator login) publishes a refresh-everything.
-- **Other ONI instances**, when NATS messaging is enabled (`messaging.nats.enable`, off by default). Each instance forwards its own concept-data changes to NATS. Other instances republish them as remote events, which reach SSE clients the same way. Every NATS (re)connect, including the first after startup, publishes a refresh-everything, because changes made while disconnected may have been missed. Messages published while an instance is disconnected from NATS are lost.
+- **Native bulk renames.** `toconcept/rename` on link realizations and link templates publishes one change with no `recordId`, sent as a scoped `reload`.
+- **Cache clear.** `POST /v1/cache/clear` (administrator login) publishes a concept change with no id, sent as `reload {}`.
+- **Other ONI instances**, when NATS messaging is enabled (`messaging.nats.enable`, off by default). Each instance forwards its own concept-data changes to NATS. Other instances publish them on a separate remote stream (`EventBus.RemoteRxSubject`), which reaches SSE clients the same way. Only this instance's own stream is forwarded to NATS, so a remote change is never sent back out. Every NATS (re)connect, including the first after startup, publishes a `reload {}`, because changes made while disconnected may have been missed. Messages published while an instance is disconnected from NATS are lost.
 - **Not produced:** direct database edits (SQL tools, migrations). After one, an administrator calls `POST /v1/cache/clear`.
 - **One logical change can produce several events.** Adding media, for example, emits a `MEDIA` event and a `HISTORY` event.
 - **Pending requests.** A delete requested by a non-administrator is recorded as a `HISTORY` event, and the data changes when an administrator approves it. Edits by maintainers are applied and also recorded as `HISTORY`.
 
 ## Concept identification
 
-When the message is built, ONI reads the database once to find the owning concept:
+The owning concept is read from the changed entity when the change commits (`ConceptOwner`, called by `CommitNotifier`). Nothing is read from the database, and deletes have it too: the row is gone afterwards, but the entity, or the state Hibernate deleted, still names its owner.
 
 - `CONCEPT`: the concept itself.
 - `CONCEPT_METADATA`, `CONCEPT_NAME`, `MEDIA`, `LINK_REALIZATION`, `LINK_TEMPLATE`, `HISTORY`: the concept the record belongs to.
 
-A message has no `conceptId`, and so means refresh everything, when:
+The id travels on `ChangeEvent.conceptId`, and in the NATS message, so changes from other instances have it too.
 
-- the record is gone, which covers deleted concepts and deleted child records;
-- the owning concept can't be found;
-- the change has no record id (bulk renames);
-- the type is `REFERENCE`, because a reference is shared by many concepts.
+A `created`, `updated` or `deleted` event has no `conceptId` when:
+
+- the type is `REFERENCE`, because a reference is shared by many concepts;
+- the owner can't be read without a query (an unloaded `ConceptMetadata` proxy). This hasn't been seen in practice.
+
+A change with no record id at all is sent as `reload` (see above).
 
 ## Delivery
 
-- Events are queued after commit, and one background thread sends them. Publishing never waits for clients.
+- Events are queued after commit, and one background thread (`SseBroadcaster`) sends them. Publishing never waits for clients.
 - Events queued together form a batch. Identical events in a batch are sent once.
 - Events are sent in the order they were queued.
-- The queue holds 1,000 events. When an offer overflows, it is counted. Before processing another batch, ONI drains the pending queue and sends one refresh-everything message to cover the dropped and drained events. Entries left in the queue are sent after the refresh. The overflow is logged at WARN.
+- While no client is connected, nothing is queued.
+- The queue holds 1,000 events. When an offer overflows, it is counted. Before processing another batch, ONI drains the pending queue and sends one `reload {}` to cover the dropped and drained events. Events queued after that are sent normally. The overflow is logged at WARN.
+- The same thread sends `: ping` to every client every `keepalive`, through the same fan-out, so a ping can't be written in the middle of an event.
 - Nothing is stored. Events have no ids and are not replayed.
+- Every write to a client, including `retry`, `sync` and `: ping`, runs on that client's Vert.x context. Each connection has a queue of frames waiting for its event loop (at most 1,000), drained by at most one scheduled task, so a busy event loop can't collect an unbounded backlog. Written from another thread, `writeQueueFull` reports full under any burst and would drop clients that are reading.
 
 ## Implementation
 
-- `org.mbari.oni.etc.sse`:
-  - `SseRoutes`: HTTP handler, headers, the `retry` line, client registration, and the per-client write adapter.
-  - `SseBroadcaster`: the queue, batching, fan-out, heartbeat, overflow, and the client registry.
-  - `SseMessage`: the JSON shape and the refresh-everything message.
-  - `ConceptChangeResolver`: the owning-concept lookup.
+- `org.mbari.oni.etc.sse`. `SSE`, `SseBroadcaster` and `SseConfig`, and the general part of `SseObservable`, are copies of annosaurus's classes; keep them alike.
+  - `SSE`: the Vert.x route handler. Headers, the `retry` and `sync` frames, the per-connection queue, dropping slow clients. `SSE.autowire` builds it from the settings.
+  - `SseBroadcaster`: the bounded queue, batching, fan-out, heartbeat, and overflow.
+  - `SseObservable`: formats frames. Its `apply`, which turns `ChangeEvent`s into events, is ONI's.
+  - `SseMessage`: the JSON data of `created`, `updated`, `deleted` and a scoped `reload`.
   - `SseConfig`: the settings type.
-- `org.mbari.oni.config.AppConfig`: loads the `sse` settings.
-- `org.mbari.oni.Main`: registers the route, starts the heartbeat timer, and closes the broadcaster on shutdown.
-- `org.mbari.oni.jpa.ChangeBus`, `ChangeEvent`, `CommitNotifier`: publication (in `oni/src/main/java`).
-- `org.mbari.oni.etc.nats.NatsBridge`, `NatsSubscriber`: cross-instance relay.
+- `org.mbari.oni.config.AppConfig`: loads the `messaging.sse` settings.
+- `org.mbari.oni.Main`: registers the route with `SSE.autowire(AppConfig.DefaultSseConfig, EventBus.AllChanges)`.
+- `org.mbari.oni.etc.rxjava.EventBus`: `RxSubject` carries this instance's changes, `RemoteRxSubject` other instances' changes, and `AllChanges` merges the two. Adapted from annosaurus.
+- `org.mbari.oni.jpa.ChangeEvent`, `CommitNotifier`, `ConceptOwner`: publication, with the owning concept (in `oni/src/main/java`).
+- `org.mbari.oni.etc.nats.Nats`, `NatsObservable`: cross-instance relay, on one connection. `Nats` is shared with annosaurus.
 - `org.mbari.oni.endpoints.CacheEndpoints`: `POST /v1/cache/clear`.
-- `org.mbari.oni.cache.KnowledgebaseCache` also subscribes to `ChangeBus`, but only to clear its own cache.
+- `org.mbari.oni.cache.KnowledgebaseCache` also subscribes to `EventBus.AllChanges`, but only to clear its own cache.
 
 ## Known limitations
 
-- **Threads.** Changes are written by the broadcaster thread. The `sync` on connect and the heartbeat are written from Vert.x event-loop threads. Vert.x objects are normally used on their event loop. This has not been checked under load.
-- **Compression.** Compression is enabled for every response, including this one. Whether it delays events has not been checked.
 - **No limits.** There is no connection limit and no authentication. Anyone can connect.
 - **No metrics.** Connections, queue depth, and drops appear only in logs.
-- **Cost.** Each event costs one database read, even when no client is connected.
 - **Blind spots.** Direct database edits are not announced. Multi-instance delivery depends on NATS.
 
 ## Client guidance
 
-- Listen for `sync` and `change` with `addEventListener`. `onmessage` receives neither.
-- On `sync`, and on `change` without `conceptId`, refresh everything the client shows.
-- On `change` with `conceptId`, fetch that concept with `GET /v1/concept/id/{conceptId}` and update it. A 404 means it no longer exists.
+- Listen for `sync`, `created`, `updated`, `deleted` and `reload` with `addEventListener`. `onmessage` receives none of them.
+- On `sync` or `reload {}`, refresh everything the client shows. On a scoped `reload`, refresh whatever of that `dataType` it shows.
+- On `created`, `updated` or `deleted` with `conceptId`, fetch that concept with `GET /v1/concept/id/{conceptId}` and update it. A 404 means it no longer exists. Without `conceptId`, refresh whatever of that `dataType` the client shows.
 - If the client shows trees, a change to a concept's parent also changes two parents' children lists. Refresh both.
 - Open the stream and load data in either order. Every `sync` triggers a refresh, so the result is correct either way.
 - If a refresh starts while another is in flight, discard the older result.

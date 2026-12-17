@@ -17,6 +17,7 @@
 package org.mbari.oni.jpa;
 
 import org.hibernate.Hibernate;
+import org.mbari.oni.etc.rxjava.EventBus;
 import org.hibernate.event.spi.PostCommitDeleteEventListener;
 import org.hibernate.event.spi.PostCommitInsertEventListener;
 import org.hibernate.event.spi.PostCommitUpdateEventListener;
@@ -26,26 +27,29 @@ import org.hibernate.event.spi.PostUpdateEvent;
 import org.hibernate.persister.entity.EntityPersister;
 
 /**
- * Hibernate post-commit listener that publishes a {@link ChangeEvent} on the {@link ChangeBus} for every entity that
+ * Hibernate post-commit listener that publishes a {@link ChangeEvent} on {@link EventBus#RxSubject} for every entity that
  * was inserted, updated or deleted by a transaction that committed successfully. Nothing is published if the
- * transaction rolls back. It is registered by {@link ChangeNotifierIntegrator}.
+ * transaction rolls back. Each event names the concept that owns the entity ({@link ConceptOwner}), read now, while the
+ * entity is still at hand: after a delete the row is gone. It is registered by {@link ChangeNotifierIntegrator}.
  */
 public class CommitNotifier
         implements PostCommitInsertEventListener, PostCommitUpdateEventListener, PostCommitDeleteEventListener {
 
     @Override
     public void onPostInsert(PostInsertEvent event) {
-        notify(ChangeEvent.Action.CREATED, event.getEntity(), event.getId());
+        notify(ChangeEvent.Action.CREATED, event.getEntity(), event.getId(), ConceptOwner.idOf(event.getEntity()));
     }
 
     @Override
     public void onPostUpdate(PostUpdateEvent event) {
-        notify(ChangeEvent.Action.UPDATED, event.getEntity(), event.getId());
+        notify(ChangeEvent.Action.UPDATED, event.getEntity(), event.getId(), ConceptOwner.idOf(event.getEntity()));
     }
 
     @Override
     public void onPostDelete(PostDeleteEvent event) {
-        notify(ChangeEvent.Action.DELETED, event.getEntity(), event.getId());
+        // The entity has usually been detached from its owner before the delete, so fall back to the deleted state
+        var conceptId = ConceptOwner.idOfDeleted(event.getEntity(), event.getPersister(), event.getDeletedState());
+        notify(ChangeEvent.Action.DELETED, event.getEntity(), event.getId(), conceptId);
     }
 
     // Nothing to do when the commit fails: no change was made, so nothing is published
@@ -63,8 +67,8 @@ public class CommitNotifier
         return true;
     }
 
-    private void notify(ChangeEvent.Action action, Object entity, Object id) {
+    private void notify(ChangeEvent.Action action, Object entity, Object id, Long conceptId) {
         ChangeEvent.DataType.of(Hibernate.getClass(entity))
-                .ifPresent(dataType -> ChangeBus.publish(action, dataType, id));
+                .ifPresent(dataType -> EventBus.RxSubject().onNext(new ChangeEvent(action, dataType, id, conceptId)));
     }
 }

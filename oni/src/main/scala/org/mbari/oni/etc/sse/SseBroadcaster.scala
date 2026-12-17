@@ -16,138 +16,118 @@
 
 package org.mbari.oni.etc.sse
 
-import jakarta.persistence.EntityManagerFactory
-import org.mbari.oni.etc.circe.CirceCodecs.{*, given}
+import io.reactivex.rxjava3.core.Observable
+import io.reactivex.rxjava3.disposables.Disposable
+import io.reactivex.rxjava3.subjects.{PublishSubject, Subject}
+import org.mbari.oni.etc.jdk.Loggers
 import org.mbari.oni.etc.jdk.Loggers.given
-import org.mbari.oni.jpa.{ChangeBus, ChangeEvent}
+import org.mbari.oni.etc.sse.SseObservable.ServerSentEvent
 
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.{CopyOnWriteArrayList, LinkedBlockingQueue, TimeUnit}
+import java.util.concurrent.{LinkedBlockingQueue, TimeUnit}
 import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
 
-/** A connected server-sent events client */
-trait SseClient:
-
-    /**
-     * Write one SSE frame (e.g. "event: change\ndata: {...}\n\n") to the client. Throws if the client can't take it, and
-     * the broadcaster then drops it
-     */
-    def write(frame: String): Unit
-
-    /** Close the connection */
-    def close(): Unit
-
 /**
- * Pushes SseMessages to connected SSE clients. ChangeEvents from the ChangeBus (both local commits and changes learned
- * from other Oni instances) are queued and sent from a daemon thread so that a slow client never blocks the thread
- * that committed a database transaction. Changes to user accounts and preference nodes are not sent; clients only care
- * about concept data (see ChangeEvent.affectsConceptData).
+ * Sits between the event source and the SSE connections. Events are put on one bounded queue and passed on to
+ * subscribers (one per connection) from a single daemon thread, so the thread that committed a change never waits on
+ * SSE clients, and memory stays bounded when events arrive faster than they can be sent.
  *
- * Messages only signal that something changed, and clients re-query Oni. When the queue overflows, one
- * refresh-everything message covers events that did not fit and entries drained from the pending queue before it is
- * sent. Entries left in the queue are delivered afterward. Changes made while a client was disconnected are not
- * replayed, so each client gets a sync event when it is added.
+ *   - Events queued together form a batch. Identical events in a batch are sent once. Order is preserved.
+ *   - When the queue is full, events are dropped and counted. Before the next batch, the queue is drained and one
+ *     [[SseObservable.ReloadAll]] is sent in place of everything dropped or drained, so clients refresh everything.
+ *     Events queued after that are sent normally.
+ *   - While nobody is subscribed, events are not queued.
+ *   - Every `keepAliveMillis` the same thread sends a `: ping` comment to every subscriber, so proxies don't close
+ *     idle connections. One heartbeat serves every connection; EventSource ignores comments.
  *
- * @param toMessage
- *   Builds the message to send for a change, typically resolving the owning concept
+ * @param source
+ *   The events to send, typically from [[SseObservable]]
+ * @param keepAliveMillis
+ *   How often a `: ping` comment is sent
  * @param maxQueueSize
- *   Bounds the queue of unsent messages
+ *   How many unsent events are held before the queue overflows
+ *
+ * Shared with annosaurus (org.mbari.annosaurus.etc.sse): keep the two copies alike.
  */
-class SseBroadcaster(toMessage: ChangeEvent => SseMessage, maxQueueSize: Int = SseBroadcaster.MaxQueueSize)
-    extends AutoCloseable:
+class SseBroadcaster(
+    source: Observable[ServerSentEvent],
+    keepAliveMillis: Long = SseBroadcaster.DefaultKeepAliveMillis,
+    maxQueueSize: Int = SseBroadcaster.MaxQueueSize
+) extends AutoCloseable:
 
-    private val log                                     = System.getLogger(getClass.getName)
-    private val queue                                   = new LinkedBlockingQueue[ChangeEvent](maxQueueSize)
-    private val clients                                 = new CopyOnWriteArrayList[SseClient]()
-    private val dropped                                 = new AtomicLong(0)
-    @volatile private var ok                            = true
-    private val unsubscribe: Runnable                   = ChangeBus.subscribe(offer)
+    require(keepAliveMillis > 0, s"keepAliveMillis must be positive, not $keepAliveMillis")
+
+    private val log     = Loggers(getClass)
+    private val queue   = new LinkedBlockingQueue[ServerSentEvent](maxQueueSize)
+    private val dropped = new AtomicLong(0)
+    private val subject: Subject[ServerSentEvent] = PublishSubject.create[ServerSentEvent]().toSerialized
+
+    @volatile private var ok = true
+
+    /** The events to send to SSE clients. Subscribe once per connection. Subscribers are called on one thread. */
+    val events: Observable[ServerSentEvent] = subject
+
+    private val disposable: Disposable = source.subscribe(offer)
 
     private val thread = new Thread(() => run(), "SseBroadcaster")
     thread.setDaemon(true)
     thread.start()
 
-    /**
-     * Registers the client, then sends it a sync event. Registering first means any change committed after the sync is
-     * delivered to the client, so a refresh made after the sync can't miss it.
-     */
-    def addClient(client: SseClient): Unit =
-        clients.add(client)
-        writeTo(client, SseBroadcaster.SyncFrame)
-
-    def removeClient(client: SseClient): Unit = clients.remove(client)
-
-    def clientCount: Int = clients.size()
-
-    /** Queue a change for broadcasting. Never blocks. */
-    def offer(event: ChangeEvent): Unit =
-        if event.affectsConceptData() && !clients.isEmpty && !queue.offer(event) then dropped.incrementAndGet()
-
-    /** Send a comment frame to every client to keep idle connections alive */
-    def heartbeat(): Unit = broadcast(": ping\n\n")
+    /** Queues an event. Never blocks. */
+    private def offer(event: ServerSentEvent): Unit =
+        if subject.hasObservers && !queue.offer(event) then dropped.incrementAndGet()
 
     private def run(): Unit =
+        var nextPing = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(keepAliveMillis)
         while ok do
             try
                 reportDropped()
-                val first = queue.poll(1, TimeUnit.SECONDS)
-                if first != null then
-                    val pending = new java.util.ArrayList[ChangeEvent]()
+                // Wait for an event, but no longer than the next ping. Drops only happen while events are arriving, so
+                // a pending reload never waits on an idle queue.
+                val wait = math.max(0L, nextPing - System.nanoTime())
+                Option(queue.poll(wait, TimeUnit.NANOSECONDS)).foreach: first =>
+                    val pending = new java.util.ArrayList[ServerSentEvent]()
                     pending.add(first)
                     queue.drainTo(pending)
-                    // Coalesce duplicates that arrived together, e.g. many rows changed by a single commit
-                    pending.asScala.distinct.foreach: event =>
-                        if !clients.isEmpty then broadcast(frame(toMessage(event)))
+                    // Coalesce duplicates that arrived together. ServerSentEvent is a String, so equal frames are equal.
+                    pending.asScala.distinct.foreach(emit)
+                if System.nanoTime() - nextPing >= 0 then
+                    emit(SseBroadcaster.Ping)
+                    nextPing = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(keepAliveMillis)
             catch
                 case _: InterruptedException => ok = false
                 case NonFatal(e)             => log.atWarn.withCause(e).log("Unexpected error in SseBroadcaster thread")
 
-    /** Replaces dropped events and the pending queue snapshot with one refresh-everything message */
+    /** Replaces dropped events, and whatever is still queued, with one reload */
     private def reportDropped(): Unit =
         val lost = dropped.getAndSet(0)
         if lost > 0 then
-            val pending = new java.util.ArrayList[ChangeEvent]()
+            val pending = new java.util.ArrayList[ServerSentEvent]()
             queue.drainTo(pending)
-            log.atWarn.log(
-                s"SSE queue is full: dropped $lost events and coalesced ${pending.size()} queued events. " +
-                    "Telling clients to refresh everything"
-            )
-            broadcast(frame(SseMessage.RefreshAll))
+            log.atWarn
+                .log(
+                    s"SSE queue is full: dropped $lost events and coalesced ${pending.size()} queued events. " +
+                        "Telling clients to reload everything"
+                )
+            emit(SseObservable.ReloadAll)
 
-    private def frame(msg: SseMessage): String = s"event: ${SseMessage.EventType}\ndata: ${msg.stringify}\n\n"
-
-    private def broadcast(frame: String): Unit =
-        clients.forEach: client =>
-            writeTo(client, frame)
-
-    private def writeTo(client: SseClient, frame: String): Unit =
-        try client.write(frame)
-        catch
-            case NonFatal(e) =>
-                log.atDebug.withCause(e).log("Failed to write to SSE client, dropping it")
-                clients.remove(client)
+    private def emit(event: ServerSentEvent): Unit =
+        if ok then subject.onNext(event)
 
     override def close(): Unit =
         ok = false
-        unsubscribe.run()
+        disposable.dispose()
         thread.interrupt()
-        clients.forEach(client => scala.util.Try(client.close()))
-        clients.clear()
+        subject.onComplete()
 
 object SseBroadcaster:
 
-    val MaxQueueSize = 1000
+    /** The default bound on unsent events */
+    val MaxQueueSize: Int = 1000
 
-    /**
-     * Sent to a client when it's added, so it refreshes what it shows. Nothing is replayed. The data line is required,
-     * or EventSource won't dispatch the event.
-     */
-    val SyncFrame: String = "event: sync\ndata: {}\n\n"
+    /** The default interval between pings */
+    val DefaultKeepAliveMillis: Long = 30000L
 
-    /**
-     * Creates a SseBroadcaster whose messages name the owning concept, resolved with the given entity manager factory.
-     */
-    def apply(entityManagerFactory: EntityManagerFactory): SseBroadcaster =
-        val resolver = ConceptChangeResolver(entityManagerFactory)
-        new SseBroadcaster(event => SseMessage.from(event, resolver.resolve(event.dataType(), event.id())))
+    /** A comment line. EventSource ignores it; it only keeps the connection from looking idle. */
+    val Ping: ServerSentEvent = ServerSentEvent(": ping\n\n")

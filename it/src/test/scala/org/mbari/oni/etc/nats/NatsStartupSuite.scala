@@ -16,9 +16,10 @@
 
 package org.mbari.oni.etc.nats
 
-import io.nats.client.Nats
+import io.nats.client.Nats as JNats
 import org.mbari.oni.etc.circe.CirceCodecs.{*, given}
-import org.mbari.oni.jpa.ChangeBus
+import org.mbari.oni.etc.rxjava.EventBus
+import org.mbari.oni.jpa.ChangeEvent
 import org.mbari.oni.jpa.ChangeEvent.{Action, DataType}
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.utility.DockerImageName
@@ -49,22 +50,17 @@ class NatsStartupSuite extends munit.FunSuite:
     test("autowire, offer and close do not block when the NATS server is down") {
         val config = NatsConfig(s"nats://localhost:${freePort()}", enable = true, topic = "test.oni.startup.down")
 
-        val (publisher, publisherMs)   = timed(NatsPublisher.autowire(Some(config)))
-        val (subscriber, subscriberMs) = timed(NatsSubscriber.autowire(Some(config)))
-        assert(publisher.isDefined, "NatsPublisher.autowire should succeed even though NATS is down")
-        assert(subscriber.isDefined, "NatsSubscriber.autowire should succeed even though NATS is down")
-        assert(publisherMs < 2000, s"NatsPublisher.autowire took ${publisherMs}ms")
-        assert(subscriberMs < 2000, s"NatsSubscriber.autowire took ${subscriberMs}ms")
+        val (nats, natsMs) = timed(Nats.autowire(Some(config)))
+        assert(nats.isDefined, "Nats.autowire should succeed even though NATS is down")
+        assert(natsMs < 2000, s"Nats.autowire took ${natsMs}ms")
 
         // Changes made while NATS is down must not block the thread that made them
-        val (_, publishMs) = timed(ChangeBus.publish(Action.UPDATED, DataType.CONCEPT, java.lang.Long.valueOf(1)))
+        val (_, publishMs) = timed(EventBus.RxSubject.onNext(ChangeEvent(Action.UPDATED, DataType.CONCEPT, java.lang.Long.valueOf(1))))
         assert(publishMs < 2000, s"Publishing a change took ${publishMs}ms")
 
-        assert(!subscriber.get.awaitReady(Duration.ofMillis(500)), "Cannot be subscribed while NATS is down")
+        assert(!nats.get.awaitReady(Duration.ofMillis(500)), "Cannot be subscribed while NATS is down")
 
-        val (_, closeMs) = timed:
-            subscriber.foreach(_.close())
-            publisher.foreach(_.close())
+        val (_, closeMs) = timed(nats.foreach(_.close()))
         assert(closeMs < 3000, s"close took ${closeMs}ms")
     }
 
@@ -74,13 +70,12 @@ class NatsStartupSuite extends munit.FunSuite:
         val config = NatsConfig(s"nats://localhost:$port", enable = true, topic = topic)
 
         // NATS is down at startup
-        val publisher   = NatsPublisher.autowire(Some(config)).getOrElse(fail("NatsPublisher.autowire returned None"))
-        val subscriber  = NatsSubscriber.autowire(Some(config)).getOrElse(fail("NatsSubscriber.autowire returned None"))
-        val events      = new CopyOnWriteArrayList[org.mbari.oni.jpa.ChangeEvent]()
-        val unsubscribe = ChangeBus.subscribe(e => events.add(e))
+        val nats         = Nats.autowire(Some(config)).getOrElse(fail("Nats.autowire returned None"))
+        val events       = new CopyOnWriteArrayList[ChangeEvent]()
+        val subscription = EventBus.RemoteRxSubject.ofType(classOf[ChangeEvent]).subscribe(e => events.add(e))
 
         // A change is made while NATS is down. It should wait in the queue and be sent once we connect.
-        ChangeBus.publish(Action.UPDATED, DataType.CONCEPT_NAME, java.lang.Long.valueOf(77))
+        EventBus.RxSubject.onNext(ChangeEvent(Action.UPDATED, DataType.CONCEPT_NAME, java.lang.Long.valueOf(77)))
 
         // Now NATS comes up, on the port we were configured with
         val container = new GenericContainer(DockerImageName.parse("nats:latest"))
@@ -88,38 +83,40 @@ class NatsStartupSuite extends munit.FunSuite:
         container.setPortBindings(java.util.List.of(s"$port:4222"))
         container.start()
         try
-            val nc       = Nats.connect(config.url)
+            val nc       = JNats.connect(config.url)
             val received = new LinkedBlockingQueue[String]()
             nc.createDispatcher(msg => received.offer(new String(msg.getData, StandardCharsets.UTF_8))).subscribe(topic)
             nc.flush(Duration.ofSeconds(2))
 
-            assert(subscriber.awaitReady(Duration.ofSeconds(20)), "The subscriber never subscribed after NATS came up")
+            assert(nats.awaitReady(Duration.ofSeconds(20)), "Nats never subscribed after NATS came up")
+            // Changes from other instances may have been missed while it was down: exactly one reload says so
+            Thread.sleep(1000)
+            assertEquals(events.asScala.count(_ == NatsObservable.reloadAll), 1, s"Expected one reload: $events")
 
-            // The publisher connects on its own schedule, so the queued message may predate our raw subscription.
+            // Nats connects on its own schedule, so the queued message may predate our raw subscription.
             // Publish again until one arrives.
             var message  = Option.empty[NatsMessage]
             val deadline = System.currentTimeMillis() + 20000
             while message.isEmpty && System.currentTimeMillis() < deadline do
-                ChangeBus.publish(Action.UPDATED, DataType.CONCEPT_NAME, java.lang.Long.valueOf(77))
+                EventBus.RxSubject.onNext(ChangeEvent(Action.UPDATED, DataType.CONCEPT_NAME, java.lang.Long.valueOf(77)))
                 message = Option(received.poll(1, TimeUnit.SECONDS)).flatMap(json => json.reify[NatsMessage].toOption)
             assertEquals(message.map(m => (m.dataType, m.id)), Some(("CONCEPT_NAME", Some("77"))))
 
-            // And the subscriber now hears about changes from other instances
-            val fromOther = NatsMessage("DELETED", "MEDIA", Some("5"), Some("another-instance"))
+            // And it now hears about changes from other instances
+            val fromOther = NatsMessage("DELETED", "MEDIA", Some("5"))
             nc.publish(topic, fromOther.stringify.getBytes(StandardCharsets.UTF_8))
             nc.flush(Duration.ofSeconds(2))
             val deadline2 = System.currentTimeMillis() + 5000
-            while !events.asScala.exists(e => e.remote() && e.dataType() == DataType.MEDIA) && System
+            while !events.asScala.exists(e => e.dataType() == DataType.MEDIA) && System
                     .currentTimeMillis() < deadline2
             do Thread.sleep(50)
             assert(
-                events.asScala.exists(e => e.remote() && e.dataType() == DataType.MEDIA),
+                events.asScala.exists(e => e.dataType() == DataType.MEDIA),
                 "No remote event was received"
             )
             nc.close()
         finally
-            unsubscribe.run()
-            subscriber.close()
-            publisher.close()
+            subscription.dispose()
+            nats.close()
             container.stop()
     }

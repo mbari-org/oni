@@ -24,7 +24,7 @@ import scala.concurrent.duration.*
 
 /**
  * Gives a suite one shared KnowledgebaseCache (like the application has), and closes it after the suite so its
- * ChangeBus subscription and background thread don't outlive the suite.
+ * EventBus subscription and background thread don't outlive the suite.
  */
 trait KnowledgebaseCacheFixture extends munit.FunSuite:
 

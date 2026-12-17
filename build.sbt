@@ -110,6 +110,7 @@ lazy val oni = project
             munit           % Test,
             oracle,
             postgresql,
+            rxJava3,
             slf4jSystem,
             tapirCirce,
             tapirPrometheus,
@@ -118,7 +119,7 @@ lazy val oni = project
             tapirSwagger,
             tapirVertex,
             typesafeConfig
-        ) ++ nettyDnsMacOsResolver.map(_ % Test),
+        ),
         scalacOptions ++= Seq(
             "-groups",
             "-project-footer",

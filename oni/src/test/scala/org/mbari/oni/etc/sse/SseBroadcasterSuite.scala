@@ -16,171 +16,157 @@
 
 package org.mbari.oni.etc.sse
 
-import org.mbari.oni.etc.circe.CirceCodecs.{*, given}
-import org.mbari.oni.jpa.{ChangeBus, ChangeEvent}
-import org.mbari.oni.jpa.ChangeEvent.{Action, DataType}
+import io.reactivex.rxjava3.subjects.{PublishSubject, Subject}
+import org.mbari.oni.etc.sse.SseObservable.ServerSentEvent
 
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.{CopyOnWriteArrayList, CountDownLatch, TimeUnit}
-import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 
 class SseBroadcasterSuite extends munit.FunSuite:
 
-    private class CollectingClient extends SseClient:
-        val frames  = new CopyOnWriteArrayList[String]()
-        var closed  = false
-        override def write(frame: String): Unit = frames.add(frame)
-        override def close(): Unit              = closed = true
+    private val TimeoutMillis = 5000L
 
-    /** Holds the broadcaster thread inside a write once gated, so the queue can be filled deliberately */
-    private class GatedClient extends SseClient:
-        val frames         = new CopyOnWriteArrayList[String]()
-        val eventEntered   = new CountDownLatch(1)
-        val releaseEvent   = new CountDownLatch(1)
-        val refreshEntered = new CountDownLatch(1)
-        val releaseRefresh = new CountDownLatch(1)
-        override def write(frame: String): Unit =
-            if frame == changeFrame(1) then
-                eventEntered.countDown()
-                releaseEvent.await()
-            else if frame == refreshAllFrame then
-                refreshEntered.countDown()
-                releaseRefresh.await()
-            frames.add(frame)
-        override def close(): Unit = ()
+    private def event(n: Int): ServerSentEvent = ServerSentEvent(s"event: created\ndata: {\"n\":$n}\n\n")
 
-    private class FailingClient extends SseClient:
-        @volatile var failing                   = false
-        override def write(frame: String): Unit = if failing then throw new RuntimeException("boom")
-        override def close(): Unit              = ()
+    private val Reload = "event: reload\ndata: {}\n\n"
 
-    private def messageOf(e: ChangeEvent): SseMessage =
-        SseMessage(e.action().toString, e.dataType().toString, Option(e.id()).map(_.toString.toLong))
+    private val Ping = ": ping\n\n"
 
-    private def await(deadline: FiniteDuration = 5.seconds)(cond: => Boolean): Unit =
-        val until = Deadline.now + deadline
-        while !cond && Deadline.now < until do Thread.sleep(20)
-        assert(cond, "condition was not met before the deadline")
+    private val NoPingMillis = 600000L // long enough that no ping arrives during a test
 
-    private def changeFrame(conceptId: Long): String =
-        "event: change\ndata: {\"action\":\"UPDATED\",\"dataType\":\"CONCEPT\",\"conceptId\":" + conceptId + "}\n\n"
+    private def eventually(clue: => String)(cond: => Boolean): Unit =
+        val deadline = System.currentTimeMillis() + TimeoutMillis
+        while !cond && System.currentTimeMillis() < deadline do Thread.sleep(10)
+        assert(cond, clue)
 
-    private val refreshAllFrame = "event: change\ndata: {\"action\":\"UPDATED\",\"dataType\":\"CONCEPT\"}\n\n"
+    /** Records what the broadcaster emits */
+    private class Recorder:
+        val received                       = new CopyOnWriteArrayList[String]()
+        def onNext(e: ServerSentEvent): Unit = received.add(e.value)
+        def values: List[String]           = received.asScala.toList
 
-    test("a published change is broadcast as an SSE frame") {
-        val client      = CollectingClient()
-        val broadcaster = new SseBroadcaster(messageOf)
-        try
-            broadcaster.addClient(client)
-            ChangeBus.publish(Action.UPDATED, DataType.CONCEPT, java.lang.Long.valueOf(42))
-            await()(client.frames.size() == 2)
-            assertEquals(client.frames.asScala.toSeq, Seq(SseBroadcaster.SyncFrame, changeFrame(42)))
+    /**
+     * Holds the broadcaster thread inside delivery of `gate` until released, so a test can fill the queue while the
+     * broadcaster is busy.
+     */
+    private class GatedRecorder(gate: String) extends Recorder:
+        val entered = new CountDownLatch(1)
+        val release = new CountDownLatch(1)
+        override def onNext(e: ServerSentEvent): Unit =
+            if e.value == gate then
+                entered.countDown()
+                release.await()
+            super.onNext(e)
+
+    private def withBroadcaster[T](maxQueueSize: Int = 1000, keepAliveMillis: Long = NoPingMillis)(
+        body: (Subject[ServerSentEvent], SseBroadcaster) => T
+    ): T =
+        val source      = PublishSubject.create[ServerSentEvent]().toSerialized
+        val broadcaster = new SseBroadcaster(source, keepAliveMillis = keepAliveMillis, maxQueueSize = maxQueueSize)
+        try body(source, broadcaster)
         finally broadcaster.close()
-    }
 
-    test("user accounts and preference nodes are not broadcast") {
-        val client      = CollectingClient()
-        val broadcaster = new SseBroadcaster(messageOf)
-        try
-            broadcaster.addClient(client)
-            ChangeBus.publish(Action.CREATED, DataType.USER_ACCOUNT, java.lang.Long.valueOf(1))
-            ChangeBus.publish(Action.UPDATED, DataType.PREFERENCE_NODE, "x")
-            Thread.sleep(200)
-            assertEquals(client.frames.asScala.toSeq, Seq(SseBroadcaster.SyncFrame))
-        finally broadcaster.close()
-    }
+    test("forwards events to subscribers in order"):
+        withBroadcaster() { (source, broadcaster) =>
+            val r = Recorder()
+            broadcaster.events.subscribe(r.onNext)
+            (1 to 5).map(event).foreach(source.onNext)
+            eventually(s"Received ${r.values}")(r.values == (1 to 5).map(event(_).value).toList)
+        }
 
-    test("changes are not resolved or retained without connected clients") {
-        val resolved    = new AtomicInteger()
-        val client      = CollectingClient()
-        val broadcaster = new SseBroadcaster(event =>
-            resolved.incrementAndGet()
-            messageOf(event)
-        )
-        try
-            ChangeBus.publish(Action.UPDATED, DataType.CONCEPT, java.lang.Long.valueOf(42))
-            broadcaster.addClient(client)
-            Thread.sleep(1200)
-            assertEquals(resolved.get(), 0)
-            assertEquals(client.frames.asScala.toSeq, Seq(SseBroadcaster.SyncFrame))
-        finally broadcaster.close()
-    }
+    test("sends each event to every subscriber"):
+        withBroadcaster() { (source, broadcaster) =>
+            val recorders = List.fill(3)(Recorder())
+            recorders.foreach(r => broadcaster.events.subscribe(r.onNext))
+            source.onNext(event(1))
+            recorders.foreach(r => eventually(s"Received ${r.values}")(r.values == List(event(1).value)))
+        }
 
-    test("heartbeat sends a comment frame to every client") {
-        val client      = CollectingClient()
-        val broadcaster = new SseBroadcaster(messageOf)
-        try
-            broadcaster.addClient(client)
-            broadcaster.heartbeat()
-            assertEquals(client.frames.asScala.toSeq, Seq(SseBroadcaster.SyncFrame, ": ping\n\n"))
-        finally broadcaster.close()
-    }
+    test("does not queue events while nobody is subscribed"):
+        withBroadcaster() { (source, broadcaster) =>
+            source.onNext(event(1))
+            val r = Recorder()
+            broadcaster.events.subscribe(r.onNext)
+            source.onNext(event(2))
+            eventually(s"Received ${r.values}")(r.values.nonEmpty)
+            Thread.sleep(100)
+            assertEquals(r.values, List(event(2).value))
+        }
 
-    test("a client whose write fails is dropped") {
-        val client      = FailingClient()
-        val broadcaster = new SseBroadcaster(messageOf)
-        try
-            broadcaster.addClient(client)
-            assertEquals(broadcaster.clientCount, 1)
-            client.failing = true
-            ChangeBus.publish(Action.UPDATED, DataType.CONCEPT, java.lang.Long.valueOf(1))
-            await()(broadcaster.clientCount == 0)
-        finally broadcaster.close()
-    }
+    test("sends identical events that are queued together once"):
+        withBroadcaster() { (source, broadcaster) =>
+            val r = GatedRecorder(event(1).value)
+            broadcaster.events.subscribe(r.onNext)
+            source.onNext(event(1))
+            assert(r.entered.await(TimeoutMillis, TimeUnit.MILLISECONDS))
+            // The broadcaster is held delivering event 1, so these are queued together
+            List(2, 2, 3, 2).map(event).foreach(source.onNext)
+            r.release.countDown()
+            eventually(s"Received ${r.values}")(r.values.size == 3)
+            Thread.sleep(100)
+            assertEquals(r.values, List(1, 2, 3).map(event(_).value))
+        }
 
-    test("a client that can't take its sync event is never registered") {
-        val client      = FailingClient()
-        client.failing = true
-        val broadcaster = new SseBroadcaster(messageOf)
-        try
-            broadcaster.addClient(client)
-            assertEquals(broadcaster.clientCount, 0)
-        finally broadcaster.close()
-    }
+    test("replaces events lost to a full queue with one reload, then delivers later events"):
+        withBroadcaster(maxQueueSize = 2) { (source, broadcaster) =>
+            val r = GatedRecorder(event(1).value)
+            broadcaster.events.subscribe(r.onNext)
+            source.onNext(event(1))
+            assert(r.entered.await(TimeoutMillis, TimeUnit.MILLISECONDS))
+            // Held delivering 1: 2 and 3 fill the queue, 4 and 5 are dropped
+            (2 to 5).map(event).foreach(source.onNext)
+            r.release.countDown()
+            eventually(s"Received ${r.values}")(r.values.contains(Reload))
+            source.onNext(event(6))
+            eventually(s"Received ${r.values}")(r.values.lastOption.contains(event(6).value))
+            // The queued 2 and 3 are covered by the reload, so they aren't sent separately
+            assertEquals(r.values, List(event(1).value, Reload, event(6).value))
+        }
 
-    test("a full queue collapses its pending snapshot and preserves later events") {
-        val client      = GatedClient()
-        val broadcaster = new SseBroadcaster(messageOf, maxQueueSize = 2)
-        try
-            broadcaster.addClient(client)
-            ChangeBus.publish(Action.UPDATED, DataType.CONCEPT, java.lang.Long.valueOf(1))
-            assert(client.eventEntered.await(5, TimeUnit.SECONDS))
-            // The broadcaster is stuck writing event 1, so 2 and 3 fill the queue and 4 and 5 are dropped
-            (2L to 5L).foreach(id => ChangeBus.publish(Action.UPDATED, DataType.CONCEPT, java.lang.Long.valueOf(id)))
-            client.releaseEvent.countDown()
-            assert(client.refreshEntered.await(5, TimeUnit.SECONDS))
-            // This event is offered after the overflow snapshot was drained, so it must still be delivered.
-            ChangeBus.publish(Action.UPDATED, DataType.CONCEPT, java.lang.Long.valueOf(6))
-            client.releaseRefresh.countDown()
-            await()(client.frames.size() == 4)
-            assertEquals(
-                client.frames.asScala.toSeq,
-                Seq(SseBroadcaster.SyncFrame, changeFrame(1), refreshAllFrame, changeFrame(6))
-            )
-        finally
-            client.releaseEvent.countDown()
-            client.releaseRefresh.countDown()
-            broadcaster.close()
-    }
+    test("a subscriber that throws does not stop delivery to the others"):
+        withBroadcaster() { (source, broadcaster) =>
+            broadcaster.events.subscribe(_ => throw new RuntimeException("boom"), _ => ())
+            val r = Recorder()
+            broadcaster.events.subscribe(r.onNext)
+            source.onNext(event(1))
+            source.onNext(event(2))
+            eventually(s"Received ${r.values}")(r.values == List(event(1).value, event(2).value))
+        }
 
-    test("nothing is broadcast after close") {
-        val client      = CollectingClient()
-        val broadcaster = new SseBroadcaster(messageOf)
-        broadcaster.addClient(client)
+    test("nothing is delivered after close"):
+        val source      = PublishSubject.create[ServerSentEvent]().toSerialized
+        val broadcaster = new SseBroadcaster(source, keepAliveMillis = 20)
+        val r           = Recorder()
+        broadcaster.events.subscribe(r.onNext)
         broadcaster.close()
-        ChangeBus.publish(Action.UPDATED, DataType.CONCEPT, java.lang.Long.valueOf(1))
-        Thread.sleep(200)
-        assertEquals(client.frames.asScala.toSeq, Seq(SseBroadcaster.SyncFrame))
-        assert(client.closed)
-    }
+        source.onNext(event(1))
+        Thread.sleep(200) // ten keepalive intervals: no pings either
+        assertEquals(r.values, Nil)
+        assert(!source.hasObservers, "The broadcaster is still subscribed to its source")
 
-    test("messages round trip through JSON") {
-        val msg = SseMessage("UPDATED", "MEDIA", Some(9), Some("Lophogastrida"), Some("17"))
-        assertEquals(io.circe.parser.decode[SseMessage](msg.stringify), Right(msg))
-        // Missing fields are omitted from the JSON
-        assertEquals(
-            SseMessage("DELETED", "CONCEPT").stringify,
-            """{"action":"DELETED","dataType":"CONCEPT"}"""
-        )
-    }
+    test("sends a ping to every subscriber at each keepalive"):
+        withBroadcaster(keepAliveMillis = 50) { (_, broadcaster) =>
+            val recorders = List.fill(2)(Recorder())
+            recorders.foreach(r => broadcaster.events.subscribe(r.onNext))
+            recorders.foreach(r =>
+                eventually(s"Expected at least 2 pings, received ${r.values}")(r.values.count(_ == Ping) >= 2)
+            )
+            assert(recorders.forall(_.values.forall(_ == Ping)), "Only pings were expected")
+        }
+
+    test("pings go between events without reordering them"):
+        withBroadcaster(keepAliveMillis = 5) { (source, broadcaster) =>
+            val r      = Recorder()
+            broadcaster.events.subscribe(r.onNext)
+            val events = (1 to 50).map(event)
+            events.foreach { e =>
+                source.onNext(e)
+                Thread.sleep(1)
+            }
+            eventually(s"Received ${r.values}")(r.values.count(_ != Ping) == events.size)
+            assertEquals(r.values.filterNot(_ == Ping), events.map(_.value).toList)
+            assert(r.values.contains(Ping), "Expected pings among the events")
+        }
+
+    test("ReloadAll is a reload event with empty JSON data"):
+        assertEquals(SseObservable.ReloadAll.value, Reload)

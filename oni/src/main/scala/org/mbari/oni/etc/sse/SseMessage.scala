@@ -19,44 +19,35 @@ package org.mbari.oni.etc.sse
 import org.mbari.oni.jpa.ChangeEvent
 
 /**
- * A minimal message describing a committed change, pushed to clients over server-sent events. It tells a client that
- * something changed so it can refresh (e.g. invalidate a cache) without sending the entire record. The client queries
- * Oni for the current state.
+ * The data of a `created`, `updated`, `deleted` or scoped `reload` server-sent event (see [[SseObservable]]): a minimal
+ * description of a committed change. It tells a client that something changed so it can refresh (e.g. invalidate a
+ * cache) without sending the entire record. The client queries Oni for the current state.
  *
  * @param action
  *   1 of CREATED, UPDATED, or DELETED
  * @param dataType
  *   The kind of record that changed, e.g. CONCEPT, CONCEPT_NAME, LINK_REALIZATION
  * @param conceptId
- *   The id of the concept that owns the changed record. None when it could not be resolved (e.g. a deleted record, a
- *   bulk change, or a REFERENCE, which many concepts share); clients should then refresh broadly rather than for a
- *   single concept.
- * @param conceptName
- *   The concept's primary name, when known. Names can change, so clients should key off conceptId when it's present.
+ *   The id of the concept that owns the changed record, read when the change committed, so deletes have it too. None
+ *   when there's no single owner (a bulk change, or a REFERENCE, which many concepts share); clients should then
+ *   refresh whatever of this dataType they show.
  * @param recordId
- *   The primary key of the changed record. None if many records changed (e.g. a bulk rename of link targets).
+ *   The primary key of the changed record. None in a scoped `reload`, when many records changed (e.g. a bulk rename of
+ *   link targets).
  */
 case class SseMessage(
     action: String,
     dataType: String,
     conceptId: Option[Long] = None,
-    conceptName: Option[String] = None,
     recordId: Option[String] = None
 )
 
 object SseMessage:
 
-    /** The SSE event type used for change messages */
-    val EventType = "change"
-
-    /** Tells clients that anything may have changed. Used when a full queue dropped events */
-    val RefreshAll: SseMessage = SseMessage(ChangeEvent.Action.UPDATED.toString, ChangeEvent.DataType.CONCEPT.toString)
-
-    def from(event: ChangeEvent, concept: Option[(Long, Option[String])]): SseMessage =
+    def from(event: ChangeEvent): SseMessage =
         SseMessage(
             event.action().toString,
             event.dataType().toString,
-            concept.map(_._1),
-            concept.flatMap(_._2),
+            Option(event.conceptId()).map(_.longValue()),
             Option(event.id()).map(_.toString)
         )
