@@ -14,9 +14,9 @@ Both services push change notifications over Server-Sent Events. Events are hint
   - `X-Accel-Buffering: no` (stops nginx and similar proxies from buffering)
   - Don't send `Connection: keep-alive`. It is meaningless on HTTP/2.
 - Register it as a plain Vert.x route, not through Tapir.
-- Auth:
-  - **annosaurus:** JWT, as for the rest of its API. The token comes from `Authorization: Bearer` or `?token=` (`EventSource` can't set headers). `token` values are redacted from every logged URI.
-  - **oni:** no auth, which matches its public read API. If auth is added later, use the annosaurus `JwtAuthHandler` approach.
+- Auth: both services require a JWT (`JwtAuthHandler`, the same in both). The token comes from `Authorization: Bearer` or `?token=` (`EventSource` can't set headers); the header wins when both are sent. A missing or invalid token gets `401` with `WWW-Authenticate: Bearer` and the service's usual error JSON, before the stream opens. `token` values are redacted from every logged URI.
+  - **annosaurus:** any token its JWT service accepts, as for the rest of its API.
+  - **oni:** any token its JWT service accepts: one from the API key (`POST /v1/auth`) or from a user login (`POST /v1/auth/login`).
 
 ## Connection lifecycle
 

@@ -9,7 +9,8 @@ The stream has no filters. Every connected client receives every concept-data ev
 ## Endpoint and configuration
 
 - `GET /v1/events` returns `text/event-stream`. The path assumes the default context path `/v1`.
-- No authentication, and no CORS headers. A browser client must be same-origin or proxied, as the rest of the API is.
+- Requires a JWT, from the API key (`POST /v1/auth`) or a user login (`POST /v1/auth/login`). Send it as `Authorization: Bearer <jwt>`, or as `?token=<jwt>` from a browser `EventSource`, which can't set headers. Without a valid token the response is `401` with `WWW-Authenticate: Bearer`, and no stream is opened. Tokens expire after a day; an open stream isn't closed when its token expires, but a reconnect needs a valid one. `token` values are redacted from logged URIs.
+- No CORS headers. A browser client must be same-origin or proxied, as the rest of the API is.
 - The path is fixed at `events`, relative to the context path, as in annosaurus.
 - Settings live in the `messaging.sse` block of `oni/src/main/resources/reference.conf`, as in annosaurus:
   - `messaging.sse.enable` (`MESSAGING_SSE_ENABLE`, default `true`). When false, the route is not registered, so the endpoint returns 404.
@@ -136,7 +137,7 @@ A change with no record id at all is sent as `reload` (see above).
 
 ## Known limitations
 
-- **No limits.** There is no connection limit and no authentication. Anyone can connect.
+- **No connection limit.** Anyone with a valid token can connect, as many times as they like.
 - **No metrics.** Connections, queue depth, and drops appear only in logs.
 - **Blind spots.** Direct database edits are not announced. Multi-instance delivery depends on NATS.
 
