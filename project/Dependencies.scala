@@ -25,16 +25,31 @@ object Dependencies:
     lazy val jaspyt                  = "org.jasypt"                     % "jasypt"                     % "1.9.3"
     lazy val jnats                   = "io.nats"                        % "jnats"                      % "2.27.0"
     lazy val junit                   = "junit"                          % "junit"                      % "4.13.2"
-    lazy val logback                 = "ch.qos.logback"                 % "logback-classic"            % "1.6.9"
+    lazy val logback                 = "ch.qos.logback"                 % "logback-classic"            % "1.6.10"
     lazy val mssqlserver             = "com.microsoft.sqlserver"        % "mssql-jdbc"                 % "13.6.3.jre11"
     lazy val munit                   = "org.scalameta"                 %% "munit"                      % "1.3.7"
+    val nettyVersion                 = "4.2.22.Final"
+
+    /**
+     * Netty's native DNS resolver for macOS, so Netty doesn't warn that it fell back to the JDK resolver (and can't read
+     * the system's DNS settings). None on other systems, and on a Mac architecture Netty doesn't publish.
+     */
+    lazy val nettyDnsMacOsResolver   =
+        val isMac      = sys.props.getOrElse("os.name", "").toLowerCase.contains("mac")
+        val classifier = sys.props.getOrElse("os.arch", "").toLowerCase match
+            case "aarch64" | "arm64" => Some("osx-aarch_64")
+            case "x86_64" | "amd64"  => Some("osx-x86_64")
+            case _                   => None
+        classifier
+            .filter(_ => isMac)
+            .map(c => ("io.netty" % "netty-resolver-dns-native-macos" % nettyVersion).classifier(c))
     lazy val oracle                  = "com.oracle.ojdbc"               % "ojdbc8"                     % "19.3.0.0"
     lazy val postgresql              = "org.postgresql"                 % "postgresql"                 % "42.7.15"
     lazy val rxJava3                 = "io.reactivex.rxjava3"           % "rxjava"                     % "3.1.12"
     val slf4jVersion                 = "2.0.20"
     lazy val slf4jJulBridge          = "org.slf4j"                      % "jul-to-slf4j"               % slf4jVersion
     lazy val slf4jSystem             = "org.slf4j"                      % "slf4j-jdk-platform-logging" % slf4jVersion
-    private val tapirVersion         = "1.14.4"
+    private val tapirVersion         = "1.14.5"
     lazy val tapirCirce              = "com.softwaremill.sttp.tapir"   %% "tapir-json-circe"           % tapirVersion
     lazy val tapirHelidon            = "com.softwaremill.sttp.tapir"   %% "tapir-nima-server"          % tapirVersion
     lazy val tapirPrometheus         = "com.softwaremill.sttp.tapir"   %% "tapir-prometheus-metrics"   % tapirVersion
