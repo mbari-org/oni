@@ -25,10 +25,10 @@ object Dependencies:
     lazy val jaspyt                  = "org.jasypt"                     % "jasypt"                     % "1.9.3"
     lazy val jnats                   = "io.nats"                        % "jnats"                      % "2.27.0"
     lazy val junit                   = "junit"                          % "junit"                      % "4.13.2"
-    lazy val logback                 = "ch.qos.logback"                 % "logback-classic"            % "1.6.8"
-    lazy val mssqlserver             = "com.microsoft.sqlserver"        % "mssql-jdbc"                 % "13.6.2.jre11"
-    lazy val munit                   = "org.scalameta"                 %% "munit"                      % "1.3.6"
-    val nettyVersion                 = "4.2.19.Final"
+    lazy val logback                 = "ch.qos.logback"                 % "logback-classic"            % "1.6.10"
+    lazy val mssqlserver             = "com.microsoft.sqlserver"        % "mssql-jdbc"                 % "13.6.3.jre11"
+    lazy val munit                   = "org.scalameta"                 %% "munit"                      % "1.3.7"
+    val nettyVersion                 = "4.2.22.Final"
 
     /**
      * Netty's native DNS resolver for macOS, so Netty doesn't warn that it fell back to the JDK resolver (and can't read
@@ -49,7 +49,7 @@ object Dependencies:
     val slf4jVersion                 = "2.0.20"
     lazy val slf4jJulBridge          = "org.slf4j"                      % "jul-to-slf4j"               % slf4jVersion
     lazy val slf4jSystem             = "org.slf4j"                      % "slf4j-jdk-platform-logging" % slf4jVersion
-    private val tapirVersion         = "1.14.4"
+    private val tapirVersion         = "1.14.5"
     lazy val tapirCirce              = "com.softwaremill.sttp.tapir"   %% "tapir-json-circe"           % tapirVersion
     lazy val tapirHelidon            = "com.softwaremill.sttp.tapir"   %% "tapir-nima-server"          % tapirVersion
     lazy val tapirPrometheus         = "com.softwaremill.sttp.tapir"   %% "tapir-prometheus-metrics"   % tapirVersion
