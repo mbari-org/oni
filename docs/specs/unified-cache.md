@@ -2,6 +2,11 @@
 
 Status: **Implemented.** See §10 for where the implementation differs from the plan.
 
+> **Later change:** `ChangeBus` has since been replaced by `org.mbari.oni.etc.rxjava.EventBus`, as in annosaurus.
+> This instance's changes go on `EventBus.RxSubject`; other instances' changes arrive from NATS on
+> `EventBus.RemoteRxSubject` instead of as remote events on the same bus. The cache subscribes to both
+> (`EventBus.AllChanges`). Read `ChangeBus` below as `EventBus`.
+
 ## 1. Goal
 
 1. Replace the two independent in-memory caches (`ConceptCache` and the tree inside `FastPhylogenyService`) with a

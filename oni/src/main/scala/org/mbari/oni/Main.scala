@@ -22,7 +22,10 @@ import io.vertx.ext.web.Router
 import org.mbari.oni.config.AppConfig
 import org.mbari.oni.etc.jdk.Loggers
 import org.mbari.oni.etc.jdk.Loggers.given
-import org.mbari.oni.etc.nats.{NatsPublisher, NatsSubscriber}
+import org.mbari.oni.etc.jwt.{JwtAuthHandler, JwtService}
+import org.mbari.oni.etc.nats.Nats
+import org.mbari.oni.etc.rxjava.EventBus
+import org.mbari.oni.etc.sse.SSE
 import sttp.tapir.server.vertx.VertxFutureServerInterpreter.VertxFutureToScalaFuture
 import sttp.tapir.server.vertx.{VertxFutureServerInterpreter, VertxFutureServerOptions}
 
@@ -56,13 +59,11 @@ object Main:
         val port = sys.env.get("HTTP_PORT").flatMap(_.toIntOption).getOrElse(8080)
         log.atInfo.log(s"Starting ${AppConfig.Name} v${AppConfig.Version} on port $port")
 
-        // Publishes concept changes to NATS (if enabled) so downstream apps can refresh their caches
-        val natsPublisher  = NatsPublisher.autowire(AppConfig.DefaultNatsConfig)
-        // Learns about changes made by other Oni instances so we can clear our own caches
-        val natsSubscriber = NatsSubscriber.autowire(AppConfig.DefaultNatsConfig)
+        // Publishes this instance's concept changes to NATS (if enabled), and puts other instances' changes on
+        // EventBus.RemoteRxSubject so our caches and SSE clients hear about them too
+        val nats = Nats.autowire(AppConfig.DefaultNatsConfig)
         sys.addShutdownHook:
-            natsSubscriber.foreach(_.close())
-            natsPublisher.foreach(_.close())
+            nats.foreach(_.close())
 
         val serverOptions = VertxFutureServerOptions
             .customiseInterceptors
@@ -84,7 +85,8 @@ object Main:
             .handler(ctx =>
                 val start         = System.currentTimeMillis()
                 val method        = ctx.request().method()
-                val path          = ctx.request().uri()
+                // Redacted: SSE clients may pass their JWT as ?token=
+                val path          = JwtAuthHandler.redact(ctx.request().uri())
                 val remoteAddress =
                     Option(ctx.request().getHeader("X-Real-IP")).getOrElse(ctx.request().remoteAddress().host())
                 debugLogger.log(s"→ $method $path from $remoteAddress")
@@ -94,6 +96,19 @@ object Main:
                 )
                 ctx.next()
             )
+
+        // Push concept changes, local and from other instances, to clients connected to the SSE endpoint (if enabled).
+        // A plain Vert.x route because the Future-based Tapir interpreter can't stream. Tapir's secureEndpoint doesn't
+        // apply here, so JwtAuthHandler enforces the same bearer token before the stream opens. Browser EventSource
+        // can't set headers, so ?token=<jwt> is also accepted here; every URI we log is redacted.
+        SSE.autowire(AppConfig.DefaultSseConfig, EventBus.AllChanges)
+            .foreach: sse =>
+                val path = s"/${AppConfig.DefaultHttpConfig.contextPath}/events"
+                router
+                    .get(path)
+                    .handler(JwtAuthHandler(summon[JwtService](using Endpoints.given_JwtService), allowQueryToken = true))
+                    .handler(sse)
+                log.atInfo.log(s"Adding route:      GET $path (server-sent events)")
 
         val interpreter = VertxFutureServerInterpreter(serverOptions)
 
@@ -132,13 +147,13 @@ object Main:
                             // what threw in the first place; use uri() for the raw, unnormalized value.
                             log.atWarn
                                 .withCause(ctx.failure())
-                                .log(s"Bad request (malformed URL): ${ctx.request().uri()}")
+                                .log(s"Bad request (malformed URL): ${JwtAuthHandler.redact(ctx.request().uri())}")
                             if !ctx.response().ended() then ctx.response().setStatusCode(400).end()
                         case Some(t)                           =>
-                            log.atError.withCause(t).log(s"Unhandled exception in route: ${ctx.request().uri()}")
+                            log.atError.withCause(t).log(s"Unhandled exception in route: ${JwtAuthHandler.redact(ctx.request().uri())}")
                             if !ctx.response().ended() then ctx.response().setStatusCode(500).end()
                         case None                              =>
-                            log.atError.log(s"Error 500 in route: ${ctx.request().uri()}")
+                            log.atError.log(s"Error 500 in route: ${JwtAuthHandler.redact(ctx.request().uri())}")
                             if !ctx.response().ended() then ctx.response().setStatusCode(500).end()
             )
 

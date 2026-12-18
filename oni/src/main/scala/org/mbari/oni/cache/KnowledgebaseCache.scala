@@ -17,12 +17,15 @@
 package org.mbari.oni.cache
 
 import com.github.benmanes.caffeine.cache.{Cache, Caffeine}
+import io.reactivex.rxjava3.core.Observable
+import io.reactivex.rxjava3.disposables.Disposable
 import jakarta.persistence.EntityManagerFactory
 import org.mbari.oni.config.{AppConfig, CacheConfig}
 import org.mbari.oni.domain.{Concept, ConceptMetadata, SimpleConcept}
 import org.mbari.oni.etc.jdk.Loggers.given
 import org.mbari.oni.jdbc.{ConceptRow, MutableConcept, PhylogenyLoader}
-import org.mbari.oni.jpa.ChangeBus
+import org.mbari.oni.etc.rxjava.EventBus
+import org.mbari.oni.jpa.ChangeEvent
 import org.mbari.oni.services.{ConceptNameService, ConceptService}
 
 import java.time.{Duration as JDuration, Instant}
@@ -37,8 +40,9 @@ import scala.util.control.NonFatal
  * concept tree used by the phylogeny lookups. One instance is created in `org.mbari.oni.Endpoints` and shared.
  *
  * ==Invalidation==
- *   - '''Committed changes''': subscribes to the [[ChangeBus]], which receives an event for every committed Hibernate
- *     change, the native-SQL bulk updates (which publish explicitly) and, through NATS, other Oni instances' changes.
+ *   - '''Committed changes''': subscribes to [[EventBus.AllChanges]], which carries an event for every committed
+ *     Hibernate change, the native-SQL bulk updates (which publish explicitly) and, through NATS, other Oni instances'
+ *     changes.
  *     Any event that affects concept data clears everything.
  *   - '''Changes made outside Oni''': a background staleness check compares a fingerprint of the cached tables every
  *     `stalenessCheckInterval` and clears everything if it changed. See [[PhylogenyLoader.fingerprint]].
@@ -58,7 +62,8 @@ class KnowledgebaseCache(
     conceptService: ConceptService,
     conceptNameService: ConceptNameService,
     loadRows: EntityManagerFactory => Either[Throwable, Seq[ConceptRow]] = PhylogenyLoader.loadRows,
-    fingerprint: EntityManagerFactory => Either[Throwable, Seq[String]] = PhylogenyLoader.fingerprint
+    fingerprint: EntityManagerFactory => Either[Throwable, Seq[String]] = PhylogenyLoader.fingerprint,
+    changes: Observable[Any] = EventBus.AllChanges
 ) extends AutoCloseable:
 
     private val log = System.getLogger(getClass.getName)
@@ -87,8 +92,14 @@ class KnowledgebaseCache(
     // check starts running on another thread as soon as it's scheduled.
     @volatile private var lastFingerprint: Option[Seq[String]] = None
 
-    private val unsubscribe: Runnable =
-        ChangeBus.subscribe(event => if event.affectsConceptData() then clear())
+    // Catches its own errors: RxJava disposes a subscriber that throws, and the cache would then never clear again
+    private val subscription: Disposable =
+        changes
+            .ofType(classOf[ChangeEvent])
+            .subscribe(event =>
+                try if event.affectsConceptData() then clear()
+                catch case NonFatal(e) => log.atWarn.withCause(e).log(s"Failed to clear the cache for $event")
+            )
 
     private val stalenessChecker: Option[ScheduledExecutorService] =
         if config.stalenessCheckEnabled then
@@ -178,7 +189,7 @@ class KnowledgebaseCache(
 
     /** Stops listening for changes and stops the staleness check. */
     override def close(): Unit =
-        unsubscribe.run()
+        subscription.dispose()
         stalenessChecker.foreach(_.shutdownNow())
 
     // ---------------------------------------------------------------- Internals
