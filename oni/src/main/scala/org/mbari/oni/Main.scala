@@ -160,4 +160,3 @@ object Main:
         val program = server.requestHandler(router).listen(port).asScala
 
         Await.result(program, Duration.Inf)
-
