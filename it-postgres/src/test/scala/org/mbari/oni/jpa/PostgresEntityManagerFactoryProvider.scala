@@ -37,13 +37,12 @@ object PostgresEntityManagerFactoryProvider extends EntityManagerFactoryProvider
 
     val testProps: Map[String, String] =
         Map(
-            "hibernate.dialect"                                           -> "org.hibernate.dialect.PostgreSQLDialect",
-            "hibernate.hbm2ddl.auto"                                      -> "validate",
-            "hibernate.hikari.idleTimeout"                                -> "1000",
-            "hibernate.hikari.maxLifetime"                                -> "3000",
-            "jakarta.persistence.schema-generation.scripts.action"        -> "drop-and-create",
-            "jakarta.persistence.schema-generation.scripts.create-target" -> "target/test-database-create.ddl",
-            "jakarta.persistence.schema-generation.scripts.drop-target"   -> "target/test-database-drop.ddl"
+            // Don't add jakarta.persistence.schema-generation.* here: it turns off hbm2ddl.auto, so the
+            // tests would no longer check that the migrations match the entities
+            "hibernate.dialect"            -> "org.hibernate.dialect.PostgreSQLDialect",
+            "hibernate.hbm2ddl.auto"       -> "validate",
+            "hibernate.hikari.idleTimeout" -> "1000",
+            "hibernate.hikari.maxLifetime" -> "3000"
         )
 
     lazy val entityManagerFactory: EntityManagerFactory =

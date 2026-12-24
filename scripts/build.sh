@@ -1,10 +1,33 @@
 #!/usr/bin/env bash
+#
+# Builds the Docker image and pushes it to Docker Hub, as the newest release and as latest. The
+# image is made from the Dockerfile that sbt generates, not from oni/src/docker/Dockerfile.
+#
+# Refuses to run unless HEAD is the newest release tag and the git tree is clean, so an image
+# always contains exactly the code its tag names. Use scripts/release.sh to tag a release.
 
 set -euo pipefail
 
 SCRIPT_DIR="$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
-echo $SCRIPT_DIR
-cd "$SCRIPT_DIR"
+PROJECT_DIR="$( cd -- "$SCRIPT_DIR/.." &> /dev/null && pwd )"
+echo "--- Building oni in $PROJECT_DIR (reminder: run docker login first!!)"
+cd "$PROJECT_DIR"
+
+if [ -n "$(git status --porcelain)" ]; then
+  echo "ERROR: git is not clean. Commit, stash or ignore the following first:" >&2
+  git status --short >&2
+  exit 1
+fi
+
+VCS_REF="$(git tag --list | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)"
+if [ -z "$VCS_REF" ]; then
+  echo "ERROR: no MAJOR.MINOR.PATCH release tag found" >&2
+  exit 1
+fi
+if [ "$(git rev-parse HEAD)" != "$(git rev-parse "$VCS_REF^{commit}")" ]; then
+  echo "ERROR: HEAD ($(git rev-parse --short HEAD)) is not the newest release, $VCS_REF. Tag a release first: just release" >&2
+  exit 1
+fi
 
 # Print the value of an sbt setting/task as plain text (last line of output, ANSI codes removed)
 sbt_print() {
@@ -31,8 +54,6 @@ if [[ $ARCH == 'arm64' ]]; then
         echo "ERROR: could not locate Docker staging directory after 'Docker / stage'" >&2
         exit 1
     fi
-
-    VCS_REF=$(git tag | sort -V | grep -E '^[0-9]' | tail -1)
 
     # Refuse to push an image whose contents don't match the tag it will be published as
     if [[ "$APP_VERSION" != "$VCS_REF" ]]; then

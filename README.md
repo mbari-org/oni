@@ -96,11 +96,10 @@ To build your own Docker image:
 
 ```bash
 # Build the application
-sbt 'Docker / stage'
+sbt stage
 
 # Build the Docker image
-cd oni/target/docker/stage
-docker build -t oni:local .
+docker build -f oni/src/docker/Dockerfile -t oni:local .
 
 # Run the locally built image
 docker run -d -p 8080:8080 \
@@ -118,6 +117,39 @@ Docker images are built for both AMD64 and ARM64 architectures, supporting deplo
 - x86_64 servers
 - Apple Silicon (M1/M2/M3) Macs
 - ARM-based cloud instances
+
+## Using `just`
+
+The [justfile](justfile) has shortcuts for common development tasks. Install [just](https://just.systems) (`brew install just` on macOS), then run `just` in the repository to list them.
+
+| Command | What it does |
+|---------|--------------|
+| `just test` | Runs all the tests: unit, PostgreSQL, and SQL Server. Needs Docker. |
+| `just stage` | Builds the application into `oni/target/universal/stage/` |
+| `just db-copy-local [--port PORT] [DIR]` | Copies the knowledgebase database from a SQL Server into a local container, and prints the directory that holds the copy |
+| `just db-run-local DIR` | Builds oni and runs it against that copy, applying any pending database migrations to it |
+| `just db-drop-local DIR` | Deletes the copy: its container and its directory |
+
+These two are for maintainers:
+
+| Command | What it does |
+|---------|--------------|
+| `just release [patch\|minor\|major]` | Tags the current commit with the next version (`patch` by default). Needs a clean `main` that matches `origin`. It doesn't push the tag; pushing it makes GitHub Actions publish the Docker image. |
+| `just build` | Builds the Docker image and **pushes it to Docker Hub**. Only works on the newest release tag with a clean git tree. Normally GitHub Actions does this for you. |
+
+### Working on a copy of the database
+
+The `db-` commands are for trying changes, such as a new migration, on real data without touching a shared server. They need Docker, `sqlpackage`, and `sqlcmd`:
+
+```shell
+brew install --cask dotnet-sdk
+dotnet tool install -g microsoft.sqlpackage   # needs ~/.dotnet/tools on your PATH
+brew install sqlcmd
+```
+
+On an Apple Silicon Mac, also turn on "Use Rosetta for x86_64/amd64 emulation" in Docker Desktop's settings.
+
+Before the first copy, run `cp .env.example .env` and fill in the source server and login. The source is only read. By default the copy goes in a temporary directory, which macOS may clean up after a few days; to keep it longer, name a directory outside the repository, such as `just db-copy-local ~/oni-db`. The copy's login details are in `connection.env` in that directory. It holds real data, including user accounts, so delete it when you're done.
 
 ## Documentation
 

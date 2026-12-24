@@ -2,8 +2,8 @@
 
 ## Prerequisites
 
-- JDK 21 or later
-- [sbt](https://www.scala-sbt.org) 1.x
+- JDK 27 or later
+- [sbt](https://www.scala-sbt.org) 2.x
 - Docker (required for integration tests)
 
 ## Project Structure
@@ -40,8 +40,8 @@ oni/src/main/scala/org/mbari/oni/
 | `itSqlserver/test`                   | Run integration tests against SQL Server             |
 | `itPostgres/testOnly <test-class>`   | Run a single integration test against PostgreSQL     |
 | `itSqlserver/testOnly <test-class>`  | Run a single integration test against SQL Server     |
-| `stage`                              | Build a runnable staging directory at `target/oni/universal/stage` |
-| `Docker/stage`                       | Generate a Dockerfile at `target/oni/docker/stage`   |
+| `stage`                              | Build a runnable staging directory at `oni/target/universal/stage` |
+| `Docker/stage`                       | Generate a Dockerfile at `target/out/jvm/scala-<version>/oni/docker/stage` |
 | `docker:publishLocal`                | Build a local Docker image                           |
 | `doc`                                | Generate Scaladoc + this site to `target/docs/site`  |
 | `scalafmtAll`                        | Format all source files (Scala 3 indent-based style) |

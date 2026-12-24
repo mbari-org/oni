@@ -11,3 +11,6 @@ project/metals.sbt
 project/project
 project/target
 target/
+
+# Local settings and credentials
+.env

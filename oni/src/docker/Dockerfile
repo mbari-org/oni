@@ -1,4 +1,4 @@
-FROM eclipse-temurin:21
+FROM eclipse-temurin:27
 
 # Build-time metadata as defined at http://label-schema.org
 ARG BUILD_DATE
@@ -14,7 +14,7 @@ LABEL org.label-schema.build-date=$BUILD_DATE \
   org.label-schema.schema-version="1.0" \
   maintainer="Brian Schlining <brian@mbari.org>"
 
-ENV APP_HOME /opt/oni
+ENV APP_HOME=/opt/oni
 
 RUN mkdir -p ${APP_HOME}
 

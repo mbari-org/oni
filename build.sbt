@@ -63,6 +63,9 @@ lazy val oni = project
         JavaAppPackaging
     )
     .settings(
+        // sbt 2 moves output to target/out/jvm/scala-<version>/<project>/. Keep `sbt stage`
+        // writing to oni/target/universal/stage, which src/docker/Dockerfile and scripts/ expect.
+        Universal / UniversalPlugin.autoImport.stagingDirectory := baseDirectory.value / "target" / "universal" / "stage",
         // Set version based on git tag. I use "0.0.0" format (no leading "v", which is the default)
         // Use `show gitCurrentTags` in sbt to update/see the tags
         dockerBaseImage           := "eclipse-temurin:27",

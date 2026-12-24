@@ -4,7 +4,7 @@ Oni (Organism Naming Infrastructure) - Codebase Summary
 **Oni** is a RESTful web service for managing hierarchical trees of scientific organism names (taxonomic knowledgebase) for MBARI (Monterey Bay Aquarium Research Institute).
 
 ## Tech Stack
-- **Languages:** Scala 3.7.3 + Java 21
+- **Languages:** Scala 3.10.1 + Java 27
 - **Frameworks:** Vert.x (HTTP), Tapir (API), Hibernate/JPA (ORM)
 - **Databases:** PostgreSQL & SQL Server (dual support)
 - **Build:** SBT multi-module project
